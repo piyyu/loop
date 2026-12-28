@@ -4,7 +4,7 @@ Loop is a retro iPod-inspired web music player built with **Next.js (App Router)
 
 The core idea is a **separation of metadata and audio**:
 
-- **Metadata** (playlists, tracks, artists, albums) comes from **Spotify playlist data** (public playlist import + local demo seed) and is persisted in **PostgreSQL via Prisma**.
+- **Metadata** (playlists, tracks, artists, albums) can be imported from Spotify by public link or account sync. New imports live in browser storage. Existing PostgreSQL playlists remain readable.
 - **Audio** is streamed through a **pluggable music-provider abstraction**, implemented by default with a **JioSaavn API wrapper** — Spotify is never used for playback.
 
 On top of that, Loop adds offline downloads (IndexedDB + PWA service worker), favorites / history / stats, a virtual equalizer + visualizer, 3D Cover Flow, theming, and **Party Rooms** — shared listening rooms synced over Server-Sent Events.
@@ -19,10 +19,10 @@ On top of that, Loop adds offline downloads (IndexedDB + PWA service worker), fa
   - `LoopShell` adapts the LCD, shortcut keys, wheel and volume to the available space. Use Together to create or join a room. During shared playback, Search supports Play now and Add to queue.
 - **Music library screens** (`src/components/screens/`)
   - Home, Music menu, Playlists, Playlist detail, Songs, Artists, Albums, Search, Now Playing, Favorites, Recently Played, Downloads, Stats, Cover Flow, Equalizer, Settings, Party.
-- **Spotify metadata import (no OAuth, no login)**
-  - Paste any public Spotify playlist URL → `POST /api/spotify/import-public` scrapes the public embed page (`open.spotify.com/embed/playlist/<id>`) and extracts track metadata into Postgres.
-  - `POST /api/spotify/sync` seeds demo playlists/songs for local development.
-  - There is **no NextAuth/Auth.js login flow** — the app uses a single local user (`src/lib/user.ts`, `spotifyId = "local-loop-user"`). Legacy `SPOTIFY_CLIENT_ID / AUTH_SECRET` keys may exist in `.env` but are unused by the current code.
+- **Spotify metadata import**
+  - Choose **Playlists → Import playlist from Spotify** and paste a public link or playlist URI. Public previews can be shorter than the playlist.
+  - Choose **Playlists → Sync with Spotify** for a one-way import of accessible playlists. Repeating sync updates matching IDs and leaves other saved copies alone.
+  - New imports are stored in IndexedDB for this browser profile and origin. Anyone using the same browser profile on this origin can see them. Remove a saved copy at the bottom of the playlist. This does not edit Spotify.
 - **Pluggable audio provider**
   - All playback code depends only on the `MusicProvider` interface (`src/providers/music-provider.ts`: `searchSong`, `getSong`, `getStreamUrl`, `download`).
   - Default implementation is `JioSaavnProvider` (`jiosaavn-provider.ts`), resolved via `provider-registry.ts`. Swap backends without touching UI/player code.
@@ -40,18 +40,13 @@ On top of that, Loop adds offline downloads (IndexedDB + PWA service worker), fa
 
 ## How it works
 
-### 1. Metadata flow (Spotify → Postgres → UI)
+### 1. Spotify setup
 
-```
-User pastes Spotify playlist URL (Search/Playlists screen)
-  → POST /api/spotify/import-public { url }
-  → server fetches open.spotify.com/embed/playlist/<id>
-  → parses __NEXT_DATA__ JSON for playlist + track metadata
-  → upserts User / Playlist / Song rows in Postgres (Prisma)
-  → UI reads via GET /api/spotify/playlists + /api/music/search?type=...
-```
+Public link imports work without credentials. For optional account sync, register a Web API app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard). Set `SPOTIFY_CLIENT_ID` in `.env.local` and restart Loop. The [authorization code flow with PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) uses a public client ID. No client secret is required.
 
-TanStack React Query (`Providers.tsx`) caches these reads client-side (60s stale time, no refetch on focus).
+Register the exact callback URL. For local development on port 3000 use `http://127.0.0.1:3000/api/spotify/callback`. In production use the HTTPS origin followed by `/api/spotify/callback`. Allow pop-ups and check Spotify's user allowlist if your app runs in development mode.
+
+Loop requests only `playlist-read-private` and `playlist-read-collaborative`. The browser reads each page of the signed-in user's playlist list and each accessible track list. Tokens stay in memory during sync. Inaccessible playlists, episodes, local tracks and unavailable entries are skipped. Sync reports the counts and never copies audio. The link importer reads Spotify’s public embed metadata and can require maintenance if Spotify changes its markup.
 
 ### 2. Audio flow (JioSaavn → player)
 
@@ -97,7 +92,7 @@ Rotation angle from pointer events → menu index delta → tick sound + haptic 
 | **PostgreSQL** | Primary database | Stores users, playlists, songs, matches, favorites, history, downloads, settings, rooms | `DATABASE_URL`, `prisma/schema.prisma` |
 | **Prisma ORM v7 + `@prisma/adapter-pg`** | Type-safe DB access | Schema, migrations, generated client; `prisma generate` runs on build/postinstall | `prisma/`, `src/lib/prisma.ts` |
 | **JioSaavn API wrapper** (default `https://saavn.sumit.co`, configurable) | External unofficial search/stream API | `searchSong`, stream URL resolution, downloads. No API key needed | `NEXT_PUBLIC_JIOSAAVN_API_URL`, `src/providers/jiosaavn-provider.ts` |
-| **Spotify (public embeds only)** | Metadata source | Public playlist import by scraping the embed page; demo seed data. **No OAuth, no Spotify playback, no API calls with a token** | `src/app/api/spotify/` |
+| **Spotify** | Metadata source | Public embeds and optional read-only Web API authorization | `src/app/api/spotify/` |
 | **IndexedDB (`idb`)** | Browser-side binary storage | Offline audio bytes (`loop-music` DB, `audio-files` store, indexed by `songId`) | `src/utils/storage.ts`, `useOffline.ts` |
 | **Service Worker + Web Manifest** | PWA offline shell | Caches `/`, sounds, manifest; runtime-caches album art; offline navigation fallback | `public/sw.js`, `public/manifest.webmanifest` |
 | **Zustand** | Client state | Player, navigation, settings, room stores | `src/stores/` |
@@ -121,7 +116,7 @@ Rotation angle from pointer events → menu index delta → tick sound + haptic 
 | `GET /api/music/search?q=…` / `?type=all\|albums\|artists` | Search DB + provider; list library grouped views |
 | `GET /api/music/stream?id=…&provider=…` | Resolve playable stream URL via provider |
 | `POST /api/spotify/import-public { url }` | Import public Spotify playlist metadata |
-| `POST /api/spotify/sync` | Seed demo playlists/songs |
+| `GET /api/spotify/sync`, `GET /api/spotify/callback` | Public client configuration and OAuth callback |
 | `GET /api/spotify/playlists` | List stored playlists |
 | `GET/POST /api/favorites`, `GET/POST /api/history`, `GET/POST/DELETE /api/downloads` | Library extras (persisted per local user) |
 | `POST /api/rooms`, `GET /api/rooms/[code]`, `GET /api/rooms/[code]/events` (SSE), `POST …/join`, `POST …/leave`, `POST …/state` | Party rooms |

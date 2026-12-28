@@ -683,3 +683,140 @@
 .now-playing {
   container-type: size;
 }
+
+/* Playlist library and Spotify import */
+.playlist-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 18px;
+  border-top: 1px solid var(--rule);
+  font: 600 12px monospace;
+}
+.spotify-panel {
+  overflow-y: auto;
+  height: 100%;
+  padding: clamp(12px, 2vw, 24px);
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+.spotify-panel form,
+.spotify-result {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.spotify-result {
+  text-align: center;
+  justify-items: center;
+  align-content: center;
+  min-height: 100%;
+  overflow-wrap: anywhere;
+}
+.spotify-panel h2 {
+  font: bold 20px/1.15 Arial;
+  letter-spacing: -0.6px;
+}
+.spotify-panel p {
+  font: 14px/1.35 Arial;
+  overflow-wrap: anywhere;
+}
+.spotify-panel .fine-print {
+  font-size: 12px;
+}
+.spotify-panel [role="alert"] {
+  font-weight: bold;
+}
+.spotify-panel code {
+  user-select: text;
+  font: bold 12px monospace;
+}
+.setup-note {
+  padding: 10px;
+  background: var(--rule);
+  border-radius: 5px;
+}
+.import-modes,
+.spotify-actions,
+.playlist-input,
+.spotify-panel button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.import-modes {
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 15px;
+  gap: 16px;
+}
+.spotify-panel button {
+  font: bold 14px Arial;
+  justify-content: center;
+  min-height: 38px;
+}
+.spotify-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.import-modes button {
+  opacity: 0.68;
+  border-bottom: 3px solid transparent;
+}
+.import-modes [aria-pressed="true"] {
+  border-color: currentColor;
+  opacity: 1;
+}
+.playlist-input {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 0 10px;
+  box-shadow: inset 0 2px 4px #0002;
+}
+.playlist-input:focus-within {
+  border-color: var(--ink);
+}
+.playlist-input input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  outline: none;
+  font-size: 16px;
+}
+.playlist-input input::placeholder {
+  color: currentColor;
+  opacity: 0.67;
+}
+.spotify-actions {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+.spotify-actions button {
+  padding-inline: 14px;
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+}
+.spotify-actions .primary-key {
+  color: var(--paper);
+  background: var(--ink);
+}
+@media (max-width: 840px), (max-height: 740px) {
+  .spotify-panel {
+    padding: 10px 14px;
+  }
+  .spotify-panel form {
+    gap: 7px;
+  }
+  .spotify-panel p {
+    font-size: 13px;
+  }
+  .spotify-panel button {
+    font-size: 13px;
+    min-height: 34px;
+  }
+  .import-modes {
+    margin-bottom: 9px;
+  }
+  .spotify-panel h2 {
+    font-size: 17px;
+  }
+}

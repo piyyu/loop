@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { useSettingsStore } from "@/stores/settings-store";
 import { MenuList } from "@/components/ipod/MenuList";
 import type { MenuItem } from "@/types/navigation";
@@ -12,29 +11,14 @@ import type { AudioQuality } from "@/types/music";
  */
 export function SettingsScreen() {
   const settings = useSettingsStore();
-  const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
   const items: MenuItem[] = [
     {
       id: "sync",
-      label: "Sync Playlists",
-      subtitle: syncStatus || "From Spotify",
-      action: async () => {
-        setSyncStatus("Syncing…");
-        try {
-          const res = await fetch("/api/spotify/sync", { method: "POST" });
-          if (res.ok) {
-            const data = await res.json();
-            setSyncStatus(`✓ ${data.playlists} playlists, ${data.songs} songs`);
-          } else {
-            setSyncStatus("✗ Sync failed");
-          }
-        } catch {
-          setSyncStatus("✗ Sync failed");
-        }
-        // Clear status after 5 seconds
-        setTimeout(() => setSyncStatus(null), 5000);
-      },
+      label: "Import from Spotify",
+      subtitle: "Playlist link or account sync",
+      screen: "spotify-import",
+      hasArrow: true,
     },
     {
       id: "dark-mode",
@@ -45,7 +29,8 @@ export function SettingsScreen() {
     {
       id: "theme",
       label: "Theme",
-      subtitle: settings.theme.charAt(0).toUpperCase() + settings.theme.slice(1),
+      subtitle:
+        settings.theme.charAt(0).toUpperCase() + settings.theme.slice(1),
       action: () => {
         const themes: ThemeId[] = ["classic", "black", "pink", "blue", "green"];
         const currentIdx = themes.indexOf(settings.theme);
@@ -56,7 +41,9 @@ export function SettingsScreen() {
     {
       id: "playback-quality",
       label: "Playback Quality",
-      subtitle: settings.playbackQuality.charAt(0).toUpperCase() + settings.playbackQuality.slice(1),
+      subtitle:
+        settings.playbackQuality.charAt(0).toUpperCase() +
+        settings.playbackQuality.slice(1),
       action: () => {
         const qualities: AudioQuality[] = ["low", "medium", "high", "lossless"];
         const currentIdx = qualities.indexOf(settings.playbackQuality);
@@ -79,9 +66,7 @@ export function SettingsScreen() {
     {
       id: "sleep-timer",
       label: "Sleep Timer",
-      subtitle: settings.sleepTimer
-        ? `${settings.sleepTimer} min`
-        : "Off",
+      subtitle: settings.sleepTimer ? `${settings.sleepTimer} min` : "Off",
       action: () => {
         const options = [null, 15, 30, 45, 60, 90, 120];
         const currentIdx = options.indexOf(settings.sleepTimer);

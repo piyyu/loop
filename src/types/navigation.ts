@@ -4,6 +4,7 @@ export type ScreenId =
   | "home"
   | "music"
   | "playlists"
+  | "spotify-import"
   | "playlist-detail"
   | "albums"
   | "artists"

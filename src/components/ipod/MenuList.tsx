@@ -17,6 +17,9 @@ import {
   Play,
   Pause,
   Music2,
+  Import,
+  RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { useNavigationStore } from "@/stores/navigation-store";
 import type { MenuItem } from "@/types/navigation";
@@ -24,6 +27,9 @@ import type { MenuItem } from "@/types/navigation";
 const icons = new Map(
   Object.entries({
     playlists: ListMusic,
+    "import-playlist": Import,
+    sync: RefreshCw,
+    remove: Trash2,
     favorites: Heart,
     "recently-played": History,
     downloads: Download,

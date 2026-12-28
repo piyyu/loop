@@ -31,7 +31,11 @@ export function StatusBar() {
           <ChevronLeft />
         </button>
       )}
-      <h1 className="flex-1 truncate">{currentScreen.title}</h1>
+      <h1 className="flex-1 truncate">
+        {currentScreen.id === "spotify-import"
+          ? "Spotify import"
+          : currentScreen.title}
+      </h1>
       {isOffline && <WifiOff size={17} aria-label="Offline" />}
       {room ? (
         <button

@@ -1,200 +1,72 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useNavigationStore } from "@/stores/navigation-store";
-import { useSettingsStore } from "@/stores/settings-store";
+import { useQuery } from "@tanstack/react-query";
 import { MenuList } from "@/components/ipod/MenuList";
+import { listImports } from "@/lib/playlist-library";
 import type { MenuItem } from "@/types/navigation";
 import type { Playlist } from "@/types/music";
 
-/**
- * Playlists screen — shows user's synced Spotify playlists.
- */
 export function PlaylistsScreen() {
-  const { push } = useNavigationStore();
-  const { darkMode } = useSettingsStore();
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-
-  // Import states
-  const [isImporting, setIsImporting] = useState(false);
-  const [importUrl, setImportUrl] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-
-  const textColor = darkMode ? "#C8D8B8" : "#1a1a1a";
-  const mutedColor = darkMode ? "#8A9A7A" : "#5A6A4A";
-  const highlightBg = darkMode ? "#3A5A9D" : "#4A90D9";
-
-  async function fetchPlaylists() {
-    try {
-      const res = await fetch("/api/spotify/playlists");
-      if (res.ok) {
-        const data = await res.json();
-        setPlaylists(data.playlists || []);
-      }
-    } catch (err) {
-      console.error("Failed to fetch playlists:", err);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    fetchPlaylists();
-  }, []);
-
-  const handleSync = async () => {
-    setSyncing(true);
-    try {
-      const res = await fetch("/api/spotify/sync", { method: "POST" });
-      if (res.ok) {
-        await fetchPlaylists();
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const handleImport = async () => {
-    if (!importUrl.trim()) return;
-    setImporting(true);
-    setImportError(null);
-
-    try {
-      const res = await fetch("/api/spotify/import-public", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: importUrl }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        setIsImporting(false);
-        setImportUrl("");
-        await fetchPlaylists();
-      } else {
-        setImportError(data.error || "Failed to import playlist");
-      }
-    } catch (err) {
-      setImportError("Network error occurred during import");
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  if (loading || syncing) {
-    return <LoadingIndicator message={syncing ? "Syncing..." : "Loading..."} />;
-  }
-
-  if (isImporting) {
-    return (
-      <div className="h-full flex flex-col justify-center px-4 py-3">
-        <div
-          style={{
-            fontFamily: "Chicago, system-ui",
-            fontSize: "11px",
-            color: mutedColor,
-          }}
-          className="mb-2 font-bold"
-        >
-          Enter Public Spotify Playlist URL:
-        </div>
-        <input
-          type="text"
-          value={importUrl}
-          onChange={(e) => setImportUrl(e.target.value)}
-          placeholder="https://open.spotify.com/playlist/..."
-          className="w-full bg-transparent outline-none p-1.5 rounded mb-2"
-          style={{
-            fontFamily: "Chicago, system-ui",
-            fontSize: "11px",
-            color: textColor,
-            border: `1px solid ${mutedColor}`,
-          }}
-          autoFocus
-          disabled={importing}
-        />
-        {importError && (
-          <div
-            className="text-[10px] mb-2 truncate"
-            style={{ color: "#D94A4A", fontFamily: "Chicago, system-ui" }}
-          >
-            {importError}
-          </div>
-        )}
-        <div className="flex gap-2 justify-end">
-          <button
-            onClick={() => {
-              setIsImporting(false);
-              setImportUrl("");
-              setImportError(null);
-            }}
-            className="px-3 py-1 rounded text-[10px] font-bold cursor-pointer"
-            style={{
-              border: `1px solid ${mutedColor}`,
-              color: mutedColor,
-              fontFamily: "Chicago, system-ui",
-            }}
-            disabled={importing}
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleImport}
-            className="px-3 py-1 rounded text-[10px] font-bold cursor-pointer"
-            style={{
-              background: highlightBg,
-              color: "#FFFFFF",
-              border: "none",
-              fontFamily: "Chicago, system-ui",
-            }}
-            disabled={importing}
-          >
-            {importing ? "Importing..." : "Import"}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
+  const local = useQuery({
+    queryKey: ["playlist-imports"],
+    queryFn: listImports,
+    staleTime: 0,
+    retry: false,
+  });
+  const remote = useQuery({
+    queryKey: ["playlist-legacy"],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/spotify/playlists", { signal });
+      if (!response.ok) throw new Error("Cloud library unavailable");
+      return (await response.json()).playlists as Playlist[];
+    },
+  });
+  const imported = local.data ?? [];
+  const ids = new Set(imported.map((p) => p.spotifyId));
+  const playlists = [
+    ...imported,
+    ...(remote.data ?? []).filter((p) => !ids.has(p.spotifyId)),
+  ];
   const items: MenuItem[] = [
     {
       id: "import-playlist",
-      label: "⊕ Import Spotify Playlist",
-      subtitle: "Paste a public URL",
-      action: () => setIsImporting(true),
-    },
-    ...playlists.map((pl) => ({
-      id: pl.id,
-      label: pl.name,
-      subtitle: `${pl.songCount || 0} songs`,
+      label: "Import playlist from Spotify",
+      subtitle: "Paste a public link",
+      screen: "spotify-import",
       hasArrow: true,
+    },
+    {
+      id: "sync",
+      label: "Sync with Spotify",
+      subtitle: "Import your account’s playlists",
+      screen: "spotify-import",
+      data: { account: true },
+      hasArrow: true,
+    },
+    ...playlists.map((p) => ({
+      id: p.id,
+      label: p.name,
+      albumArt: p.imageUrl,
+      icon: "♬",
+      subtitle: `${p.songCount ?? 0} ${p.songCount === 1 ? "song" : "songs"}`,
       screen: "playlist-detail" as const,
-      data: { playlistId: pl.id },
+      data: { playlistId: p.id },
+      hasArrow: true,
     })),
   ];
-
-  return <MenuList items={items} />;
-}
-
-function LoadingIndicator({ message = "Loading..." }: { message?: string }) {
   return (
-    <div className="flex items-center justify-center h-full">
-      <div
-        className="text-center"
-        style={{
-          fontFamily: "Chicago, system-ui",
-          fontSize: "12px",
-          color: "#5A6A4A",
-        }}
-      >
-        <div className="animate-spin text-2xl mb-2">⟳</div>
-        {message}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <MenuList items={items} />
+      <div className="playlist-summary" role="status">
+        <span>
+          {local.isError
+            ? "Browser storage unavailable"
+            : local.isPending
+              ? "Loading…"
+              : `${playlists.length} ${playlists.length === 1 ? "playlist" : "playlists"}`}
+        </span>
+        {remote.isError && <span>On this device only</span>}
       </div>
     </div>
   );

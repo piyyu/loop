@@ -5,6 +5,7 @@ import { useNavigationStore } from "@/stores/navigation-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { HomeMenu } from "@/components/screens/HomeMenu";
 import { MusicMenu } from "@/components/screens/MusicMenu";
+import { SpotifyImportScreen } from "@/components/screens/SpotifyImportScreen";
 import { PlaylistsScreen } from "@/components/screens/PlaylistsScreen";
 import { PlaylistDetailScreen } from "@/components/screens/PlaylistDetailScreen";
 import { SongsScreen } from "@/components/screens/SongsScreen";
@@ -88,6 +89,8 @@ function ScreenContent({ screenId }: { screenId: string }) {
       return <HomeMenu />;
     case "music":
       return <MusicMenu />;
+    case "spotify-import":
+      return <SpotifyImportScreen />;
     case "playlists":
       return <PlaylistsScreen />;
     case "playlist-detail":
