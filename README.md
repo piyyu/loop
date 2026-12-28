@@ -16,7 +16,7 @@ On top of that, Loop adds offline downloads (IndexedDB + PWA service worker), fa
   - Center button selects; quadrants map to Menu (back), Play/Pause, Next, Previous. Keyboard shortcuts included (`useKeyboard`).
 - **Classic iPod UI & navigation**
   - Skeuomorphic screen (`Screen.tsx`, `StatusBar.tsx`), slide left/right transitions (Framer Motion), hierarchical menu system driven by a Zustand navigation store (`navigation-store.ts`).
-  - Responsive shells: `DesktopShell`, `MobileShell`, composed by `LoopShell`.
+  - `LoopShell` adapts the LCD, shortcut keys, wheel and volume to the available space. Use Together to create or join a room. During shared playback, Search supports Play now and Add to queue.
 - **Music library screens** (`src/components/screens/`)
   - Home, Music menu, Playlists, Playlist detail, Songs, Artists, Albums, Search, Now Playing, Favorites, Recently Played, Downloads, Stats, Cover Flow, Equalizer, Settings, Party.
 - **Spotify metadata import (no OAuth, no login)**
@@ -76,10 +76,10 @@ The provider caches `id → streamUrl` from search results because the wrapper A
 ### 4. Party Room flow
 
 ```
-Host: POST /api/rooms { name } → { code } (e.g. "K7Q2")
+Host: POST /api/rooms { hostMemberId, hostName } → { room, members, state, serverTime } (e.g. "K7Q2")
 Guests: POST /api/rooms/[code]/join { memberId, name }
-Sync: GET /api/rooms/[code]/events (SSE, ~1s poll server-side, heartbeat 15s)
-Control: PATCH /api/rooms/[code]/state { trackId, positionMs, playing, rev }
+Sync: GET /api/rooms/[code]/events (SSE, 650 ms between polls, heartbeat after 10 s)
+Control: POST /api/rooms/[code]/state { memberId, action, expectedRev }
 Leave: POST /api/rooms/[code]/leave
 ```
 
@@ -124,7 +124,7 @@ Rotation angle from pointer events → menu index delta → tick sound + haptic 
 | `POST /api/spotify/sync` | Seed demo playlists/songs |
 | `GET /api/spotify/playlists` | List stored playlists |
 | `GET/POST /api/favorites`, `GET/POST /api/history`, `GET/POST/DELETE /api/downloads` | Library extras (persisted per local user) |
-| `POST /api/rooms`, `GET/PATCH /api/rooms/[code]`, `GET /api/rooms/[code]/events` (SSE), `POST …/join`, `POST …/leave`, `PATCH …/state` | Party rooms |
+| `POST /api/rooms`, `GET /api/rooms/[code]`, `GET /api/rooms/[code]/events` (SSE), `POST …/join`, `POST …/leave`, `POST …/state` | Party rooms |
 | `GET /api/time` | Server time (used for position-sync math) |
 
 Images allowed via `next.config.ts` remote patterns: `i.scdn.co`, `*.scdn.co`, `mosaic.scdn.co`, `c.saavncdn.com`, `*.saavncdn.com`, `images.unsplash.com` (demo art).
@@ -219,3 +219,11 @@ All audio access goes through `MusicProvider` (`src/providers/music-provider.ts`
 3. Point `NEXT_PUBLIC_MUSIC_PROVIDER` at its name.
 
 No UI, store, or API-route changes are needed — consumers only use the interface.
+
+### Local Party Rooms
+
+During `npm run dev`, Loop checks the room database on first use. If `DATABASE_URL` is missing or the database connection or credentials fail, the server logs a warning and marks rooms as temporary. Listeners connected to the same development server can still create and join rooms, control playback and receive live updates. Temporary rooms are held in one server process and disappear when it restarts. Restart the development server after fixing the connection to switch back to PostgreSQL.
+
+Production always uses PostgreSQL. Configure `DATABASE_URL` and apply the Room and RoomMember migration before deploying. Other library features still require a working database in development.
+
+Run `node --test tests/*.test.mjs` on Node 24 to check search and room synchronization using synthetic tracks and simulated listeners.

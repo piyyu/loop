@@ -1,21 +1,54 @@
+import {
+  readRoom,
+  expireIfStale,
+  writeState,
+  serializeState,
+} from "@/lib/rooms";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { expireIfStale, serializeState } from "@/lib/rooms";
 import {
   positionAt,
   type QueuedSong,
+  type RoomControlAction,
   type SharedPlaybackState,
 } from "@/types/room";
 
-type RoomAction =
-  | { type: "play" }
-  | { type: "pause" }
-  | { type: "toggle" }
-  | { type: "seek"; positionMs: number }
-  | { type: "skip" } // advance to next queued song
-  | { type: "play-now"; song: QueuedSong; queueAfter?: QueuedSong[] }
-  | { type: "add-to-queue"; song: QueuedSong }
-  | { type: "remove-from-queue"; index: number };
+function validSong(song: QueuedSong) {
+  return (
+    song &&
+    typeof song.id === "string" &&
+    song.id.length > 0 &&
+    typeof song.title === "string" &&
+    typeof song.artist === "string" &&
+    Number.isFinite(song.duration) &&
+    song.duration >= 0 &&
+    (song.streamUrl == null || typeof song.streamUrl === "string")
+  );
+}
+
+function validAction(action: RoomControlAction) {
+  switch (action?.type) {
+    case "play":
+    case "pause":
+    case "toggle":
+    case "skip":
+      return true;
+    case "seek":
+      return Number.isFinite(action.positionMs);
+    case "play-now":
+      return (
+        validSong(action.song) &&
+        (action.queueAfter === undefined ||
+          (Array.isArray(action.queueAfter) &&
+            action.queueAfter.every(validSong)))
+      );
+    case "add-to-queue":
+      return validSong(action.song);
+    case "remove-from-queue":
+      return Number.isInteger(action.index) && action.index >= 0;
+    default:
+      return false;
+  }
+}
 
 /**
  * POST /api/rooms/[code]/state — apply a control action (everyone controls).
@@ -24,36 +57,45 @@ type RoomAction =
  */
 export async function POST(
   request: NextRequest,
-  ctx: { params: Promise<{ code: string }> }
+  ctx: { params: Promise<{ code: string }> },
 ) {
   try {
     const { code } = await ctx.params;
-    const { expectedRev, action } = await request.json();
+    const { memberId, expectedRev, action } = await request.json();
 
-    if (typeof expectedRev !== "number" || !action?.type) {
+    if (
+      typeof memberId !== "string" ||
+      !memberId ||
+      !Number.isInteger(expectedRev) ||
+      !validAction(action)
+    ) {
       return NextResponse.json(
-        { error: "expectedRev and action.type required" },
-        { status: 400 }
+        { error: "Invalid room action" },
+        { status: 400 },
       );
     }
 
-    const room = await prisma.room.findUnique({
-      where: { code: code.toUpperCase() },
-    });
+    const room = await readRoom(code);
 
     if (!room) {
       return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
-    if (await expireIfStale(room.id)) {
+    if (await expireIfStale(room)) {
       return NextResponse.json({ error: "Room expired" }, { status: 410 });
     }
 
+    if (!room.members.some((member) => member.memberId === memberId)) {
+      return NextResponse.json(
+        { error: "Join this room first" },
+        { status: 403 },
+      );
+    }
     const current = serializeState(room.state);
     if (room.rev !== expectedRev) {
       // Someone wrote first — hand back the latest so the client can retry
       return NextResponse.json(
         { conflict: true, state: { ...current, rev: room.rev } },
-        { status: 409 }
+        { status: 409 },
       );
     }
 
@@ -62,19 +104,8 @@ export async function POST(
     // Persist the incremented rev so SSE readers stay consistent
     nextState.rev = room.rev + 1;
 
-    const updated = await prisma.room.updateMany({
-      where: { id: room.id, rev: expectedRev },
-      data: {
-        state: nextState as unknown as object,
-        rev: { increment: 1 },
-        lastActiveAt: new Date(),
-      },
-    });
-
-    if (updated.count === 0) {
-      const latest = await prisma.room.findUnique({
-        where: { id: room.id },
-      });
+    if (!(await writeState(room, nextState))) {
+      const latest = await readRoom(code);
       return NextResponse.json(
         {
           conflict: true,
@@ -82,7 +113,7 @@ export async function POST(
             ? { ...serializeState(latest.state), rev: latest.rev }
             : null,
         },
-        { status: 409 }
+        { status: 409 },
       );
     }
 
@@ -93,15 +124,15 @@ export async function POST(
     console.error("Room state update error:", error);
     return NextResponse.json(
       { error: "Failed to update room state" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
 function applyAction(
   state: SharedPlaybackState,
-  action: RoomAction,
-  nowMs: number
+  action: RoomControlAction,
+  nowMs: number,
 ): SharedPlaybackState {
   const next: SharedPlaybackState = { ...state, queue: [...state.queue] };
   const currentPosition = positionAt(state, nowMs);
@@ -132,7 +163,10 @@ function applyAction(
 
     case "seek": {
       if (!next.current) break;
-      const pos = Math.max(0, Math.min(action.positionMs, next.current.duration));
+      const pos = Math.max(
+        0,
+        Math.min(action.positionMs, next.current.duration || Infinity),
+      );
       if (next.isPlaying) {
         next.startedAt = nowMs - pos;
       } else {
@@ -168,6 +202,12 @@ function applyAction(
     }
 
     case "add-to-queue": {
+      if (!next.current)
+        return applyAction(
+          next,
+          { type: "play-now", song: action.song },
+          nowMs,
+        );
       if (next.queue.some((s) => s.id === action.song.id)) break;
       if (next.current?.id === action.song.id) break;
       next.queue.push(action.song);

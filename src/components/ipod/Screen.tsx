@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { useNavigationStore } from "@/stores/navigation-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { HomeMenu } from "@/components/screens/HomeMenu";
@@ -35,10 +35,6 @@ const slideVariants = {
     x: 0,
     opacity: 1,
   },
-  exit: (direction: string) => ({
-    x: direction === "left" ? "-100%" : "100%",
-    opacity: 0.8,
-  }),
 };
 
 /**
@@ -50,6 +46,7 @@ export function Screen() {
   const { theme, darkMode } = useSettingsStore();
   const colors = THEMES[theme];
 
+  const reduced = useReducedMotion();
   const screenColor = darkMode ? "#0F1410" : colors.screen;
 
   return (
@@ -64,24 +61,22 @@ export function Screen() {
 
       {/* Animating screen area */}
       <div className="relative flex-1 w-full min-h-0 overflow-hidden">
-        <AnimatePresence mode="popLayout" custom={transitionDirection}>
-          <motion.div
-            key={currentScreen.id + JSON.stringify(currentScreen.data || {})}
-            custom={transitionDirection}
-            variants={slideVariants}
-            initial="enter"
-            animate="center"
-            exit="exit"
-            transition={{
-              type: "tween",
-              duration: 0.3,
-              ease: [0.25, 0.46, 0.45, 0.94],
-            }}
-            className="absolute inset-0 flex flex-col"
-          >
-            <ScreenContent screenId={currentScreen.id} />
-          </motion.div>
-        </AnimatePresence>
+        <motion.div
+          key={currentScreen.id + JSON.stringify(currentScreen.data || {})}
+          custom={transitionDirection}
+          variants={slideVariants}
+          initial={currentScreen.id === "home" || reduced ? false : "enter"}
+          animate="center"
+
+          transition={{
+            type: "tween",
+            duration: 0.18,
+            ease: [0.25, 0.46, 0.45, 0.94],
+          }}
+          className="absolute inset-0 flex flex-col"
+        >
+          <ScreenContent screenId={currentScreen.id} />
+        </motion.div>
       </div>
     </div>
   );

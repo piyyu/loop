@@ -27,6 +27,7 @@ export interface MenuItem {
   id: string;
   label: string;
   icon?: string;
+  albumArt?: string | null;
   screen?: ScreenId;
   action?: () => void;
   hasArrow?: boolean;

@@ -14,7 +14,7 @@ import type { Song } from "@/types/music";
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const query = searchParams.get("q");
+    const query = searchParams.get("q")?.trim().replace(/\s+/g, " ");
     const type = searchParams.get("type");
 
     // Return all songs from database
@@ -48,7 +48,12 @@ export async function GET(request: NextRequest) {
 
       const albumMap = new Map<
         string,
-        { name: string; artist: string; imageUrl: string | null; songCount: number }
+        {
+          name: string;
+          artist: string;
+          imageUrl: string | null;
+          songCount: number;
+        }
       >();
 
       for (const song of songs) {
@@ -96,83 +101,96 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Search by query
-    if (query) {
-      // Search database (non-fatal if the DB is unreachable)
-      let dbSongList: Song[] = [];
-      try {
-        const dbSongs = await prisma.song.findMany({
-          where: {
-            OR: [
-              { title: { contains: query, mode: "insensitive" } },
-              { artist: { contains: query, mode: "insensitive" } },
-              { album: { contains: query, mode: "insensitive" } },
-            ],
-          },
-          include: { match: true },
-          take: 20,
-        });
+    if (!query) return NextResponse.json({ songs: [] });
 
-        dbSongList = dbSongs.map((s) => ({
-          id: s.id,
-          spotifyId: s.spotifyId,
-          title: s.title,
-          artist: s.artist,
-          album: s.album,
-          albumArt: s.albumArt,
-          duration: s.duration,
-          trackNumber: s.trackNumber,
-          streamUrl: s.match?.streamUrl || undefined,
-        }));
-      } catch (dbError) {
-        console.warn("DB search failed, using provider results only:", dbError);
+    const [library, catalog] = await Promise.allSettled([
+      searchLibrary(query),
+      searchCatalog(query, request.signal),
+    ]);
+    const songs = library.status === "fulfilled" ? library.value : [];
+    if (catalog.status === "rejected") {
+      // A provider outage must not look like a successful search with no matches.
+      if (!songs.length) {
+        return NextResponse.json(
+          { error: "Song search is unavailable. Please try again." },
+          { status: 503 },
+        );
       }
-
-      // Search external provider server-side (avoids browser CORS/network issues)
-      let providerSongs: Song[] = [];
-      try {
-        const provider = getProvider();
-        const results = await provider.searchSong(query);
-        providerSongs = results.map((ps) => ({
-          id: ps.id,
-          spotifyId: "",
-          title: ps.title,
-          artist: ps.artist,
-          album: ps.album,
-          albumArt: ps.albumArt,
-          duration: ps.duration,
-          trackNumber: null,
-          streamUrl: ps.streamUrl || undefined,
-        }));
-      } catch (providerError) {
-        console.warn("Provider search failed:", providerError);
-      }
-
-      // Merge, preferring DB songs
-      const merged = [...dbSongList];
-      for (const ps of providerSongs) {
-        if (
-          !merged.some(
-            (ds) =>
-              ds.title.toLowerCase() === ps.title.toLowerCase() &&
-              ds.artist.toLowerCase() === ps.artist.toLowerCase()
-          )
-        ) {
-          merged.push(ps);
-        }
-      }
-
-      return NextResponse.json({
-        songs: merged,
-      });
+      return NextResponse.json({ songs, libraryOnly: true });
     }
 
-    return NextResponse.json({ songs: [] });
+    for (const result of catalog.value) {
+      const existing = songs.find(
+        (song) =>
+          song.id === result.id ||
+          (song.title.toLowerCase() === result.title.toLowerCase() &&
+            song.artist.toLowerCase() === result.artist.toLowerCase() &&
+            (!song.duration ||
+              !result.duration ||
+              Math.abs(song.duration - result.duration) <= 3000)),
+      );
+      if (existing) {
+        // Keep the library identity while using a fresh URL from the catalog.
+        if (result.streamUrl) existing.streamUrl = result.streamUrl;
+        existing.albumArt ??= result.albumArt;
+      } else {
+        songs.push(result);
+      }
+    }
+    return NextResponse.json({ songs });
   } catch (error) {
     console.error("Search API error:", error);
-    return NextResponse.json(
-      { error: "Search failed" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Search failed" }, { status: 500 });
+  }
+}
+
+async function searchCatalog(
+  query: string,
+  signal: AbortSignal,
+): Promise<Song[]> {
+  const results = await getProvider().searchSong(query, undefined, signal);
+  return results.map(
+    ({ id, title, artist, album, albumArt, duration, streamUrl }) => ({
+      id,
+      title,
+      artist,
+      album,
+      albumArt,
+      duration,
+      spotifyId: "",
+      trackNumber: null,
+      streamUrl: streamUrl || undefined,
+    }),
+  );
+}
+
+async function searchLibrary(query: string): Promise<Song[]> {
+  if (!process.env.DATABASE_URL) return [];
+
+  // Don't make the online catalog wait for a full database connection timeout.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const rows = await Promise.race([
+      prisma.song.findMany({
+        where: {
+          OR: [
+            { title: { contains: query, mode: "insensitive" } },
+            { artist: { contains: query, mode: "insensitive" } },
+            { album: { contains: query, mode: "insensitive" } },
+          ],
+        },
+        include: { match: true },
+        take: 20,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Library timed out")), 1800);
+      }),
+    ]);
+    return rows.map(({ match, ...song }) => ({
+      ...song,
+      streamUrl: match?.streamUrl || undefined,
+    }));
+  } finally {
+    clearTimeout(timer);
   }
 }

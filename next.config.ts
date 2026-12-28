@@ -3,6 +3,7 @@ import path from "path";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  devIndicators: false,
   serverExternalPackages: ["pg"],
   turbopack: {
     root: path.resolve(__dirname),

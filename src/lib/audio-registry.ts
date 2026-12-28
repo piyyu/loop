@@ -20,13 +20,24 @@ export function getAudioElement(): HTMLAudioElement | null {
   return instance;
 }
 
+// Use a short silent WAV on the same element during the join gesture. Calling
+// play() with no source leaves the request pending on mobile browsers.
 export function unlockAudio(): void {
-  if (instance) {
-    const promise = instance.play();
-    if (promise !== undefined) {
-      promise.catch(() => {
-        // Autoplay unlock attempt
-      });
-    }
-  }
+  const audio = instance;
+  if (!audio || audio.src) return;
+  const silence =
+    "data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA";
+  audio.src = silence;
+  void audio
+    .play()
+    .catch(() => {
+      // The player presents a local retry control if real playback is blocked.
+    })
+    .finally(() => {
+      if (audio.src === silence) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      }
+    });
 }

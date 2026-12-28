@@ -1,247 +1,196 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePlayerStore } from "@/stores/player-store";
 import { useRoomStore } from "@/stores/room-store";
+import { alignRoomAudio } from "@/hooks/useRoomSync";
 import {
   registerAudioElement,
   unregisterAudioElement,
 } from "@/lib/audio-registry";
 import { getAudioFile, createBlobUrl } from "@/utils/storage";
+import type { Song } from "@/types/music";
 
-/**
- * Audio player hook — bridges the HTML5 Audio element with the player store.
- * Handles stream URL resolution, playback, and MediaSession API.
- */
+async function resolveSource(song: Song, signal: AbortSignal) {
+  const downloaded = await getAudioFile(song.id).catch(() => null);
+  signal.throwIfAborted();
+  if (downloaded) return createBlobUrl(downloaded.data, downloaded.mimeType);
+  if (song.streamUrl) return song.streamUrl;
+
+  const query = encodeURIComponent(`${song.title} ${song.artist}`);
+  const search = await fetch(`/api/music/search?q=${query}`, { signal });
+  if (search.ok) {
+    const { songs = [] }: { songs: Song[] } = await search.json();
+    const match =
+      songs.find((s) => s.streamUrl && s.id === song.id) ??
+      songs.find(
+        (s) =>
+          s.streamUrl &&
+          s.title.toLowerCase() === song.title.toLowerCase() &&
+          s.artist.toLowerCase() === song.artist.toLowerCase(),
+      );
+    if (match?.streamUrl) return match.streamUrl;
+  }
+  const stream = await fetch(
+    `/api/music/stream?id=${encodeURIComponent(song.id)}`,
+    { signal },
+  );
+  return stream.ok
+    ? ((await stream.json()).streamUrl as string | undefined)
+    : undefined;
+}
+
 export function useAudioPlayer() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const {
-    currentSong,
-    isPlaying,
-    volume,
-    isMuted,
-    playbackSpeed,
-    progress,
-    setProgress,
-    setDuration,
-    next,
-    setLoading,
-    setError,
-    seek,
-    seekTo,
-  } = usePlayerStore();
+  const [blocked, setBlocked] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const error = usePlayerStore((s) => s.error);
+  const currentSong = usePlayerStore((s) => s.currentSong);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const volume = usePlayerStore((s) => s.volume);
+  const isMuted = usePlayerStore((s) => s.isMuted);
+  const playbackSpeed = usePlayerStore((s) => s.playbackSpeed);
+  const seekTo = usePlayerStore((s) => s.seekTo);
 
-  const lastSongIdRef = useRef<string | null>(null);
-  const seekingRef = useRef(false);
-
-  // Initialize audio element
-  useEffect(() => {
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-      audioRef.current.preload = "auto";
-      registerAudioElement(audioRef.current);
-    }
-
+  const resume = useCallback(() => {
     const audio = audioRef.current;
-
-    const onTimeUpdate = () => {
-      if (!seekingRef.current) {
-        setProgress(audio.currentTime);
-      }
-    };
-
-    const onDurationChange = () => {
-      if (audio.duration && isFinite(audio.duration)) {
-        setDuration(audio.duration);
-      }
-    };
-
-    const onEnded = () => {
-      // In a listen-together room, song advance is a shared state write
-      if (useRoomStore.getState().isInRoom()) {
-        void useRoomStore.getState().sendAction({ type: "skip" });
+    if (!audio?.src || !usePlayerStore.getState().isPlaying) return;
+    alignRoomAudio(audio, true);
+    const source = audio.src;
+    audio.play().catch((error: DOMException) => {
+      if (
+        audio.src !== source ||
+        !usePlayerStore.getState().isPlaying ||
+        error.name === "AbortError"
+      )
         return;
-      }
-      next();
-    };
+      if (error.name === "NotAllowedError") setBlocked(true);
+      else usePlayerStore.getState().setError("Unable to play this track");
+    });
+  }, []);
 
-    const onError = () => {
-      setError("Playback error. Trying next track...");
-      setTimeout(() => next(), 2000);
-    };
-
-    const onLoadStart = () => setLoading(true);
-    const onCanPlay = () => {
-      setLoading(false);
-      const room = useRoomStore.getState();
-      if (room.isInRoom() && room.state?.current) {
-        const expectedSec = room.expectedPositionMs() / 1000;
-        if (expectedSec > 0 && Math.abs(audio.currentTime - expectedSec) > 0.4) {
-          audio.currentTime = Math.max(0, expectedSec);
-        }
-        if (room.state.isPlaying && audio.paused) {
-          audio.play().catch(() => {});
-        }
-      } else if (usePlayerStore.getState().isPlaying && audio.paused) {
-        audio.play().catch(() => {});
+  useEffect(() => {
+    const audio = new Audio();
+    audioRef.current = audio;
+    registerAudioElement(audio);
+    audio.preload = "auto";
+    audio.onplaying = () => {
+      setBlocked(false);
+      const { currentSong, recent } = usePlayerStore.getState();
+      if (currentSong && recent[0]?.id !== currentSong.id) {
+        usePlayerStore.setState({
+          recent: [
+            currentSong,
+            ...recent.filter((s) => s.id !== currentSong.id),
+          ].slice(0, 50),
+        });
       }
     };
-
-    audio.addEventListener("timeupdate", onTimeUpdate);
-    audio.addEventListener("durationchange", onDurationChange);
-    audio.addEventListener("ended", onEnded);
-    audio.addEventListener("error", onError);
-    audio.addEventListener("loadstart", onLoadStart);
-    audio.addEventListener("canplay", onCanPlay);
-
     return () => {
       unregisterAudioElement(audio);
-      audio.removeEventListener("timeupdate", onTimeUpdate);
-      audio.removeEventListener("durationchange", onDurationChange);
-      audio.removeEventListener("ended", onEnded);
-      audio.removeEventListener("error", onError);
-      audio.removeEventListener("loadstart", onLoadStart);
-      audio.removeEventListener("canplay", onCanPlay);
+      audio.onplaying = null;
+      audioRef.current = null;
     };
-  }, [next, setDuration, setError, setLoading, setProgress]);
+  }, []);
 
-  // Load song when currentSong changes
+  // Keep each load independent of play/pause. A late result must never replace
+  // a newer source or resume a track that the room has since paused.
   useEffect(() => {
-    if (!currentSong || !audioRef.current) return;
-    if (lastSongIdRef.current === currentSong.id) return;
-
-    lastSongIdRef.current = currentSong.id;
     const audio = audioRef.current;
-
-    const loadSong = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-
-        // Check for downloaded version first
-        const downloaded = await getAudioFile(currentSong.id);
-        if (downloaded) {
-          const blobUrl = createBlobUrl(
-            downloaded.data,
-            downloaded.mimeType
-          );
-          audio.src = blobUrl;
-          audio.load();
-          if (isPlaying) await audio.play();
-          setLoading(false);
-          return;
-        }
-
-        // Use stream URL if available on the song
-        if (currentSong.streamUrl) {
-          audio.src = currentSong.streamUrl;
-          audio.load();
-          if (isPlaying) await audio.play();
-          setLoading(false);
-          return;
-        }
-
-        // Resolve stream URL through the app's own search API (server-side provider)
-        const searchRes = await fetch(
-          `/api/music/search?q=${encodeURIComponent(`${currentSong.title} ${currentSong.artist}`)}`
-        );
-
-        if (searchRes.ok) {
-          const searchData = await searchRes.json();
-          const results: Array<{ id: string; streamUrl?: string }> =
-            searchData.songs || [];
-          const match = results.find((s) => s.streamUrl);
-
-          if (match?.streamUrl) {
-            audio.src = match.streamUrl;
-            audio.load();
-            if (isPlaying) await audio.play();
-            setLoading(false);
-            return;
-          }
-        }
-
-        // If search didn't yield a streamUrl, try the stream endpoint directly
-        const streamRes = await fetch(
-          `/api/music/stream?id=${encodeURIComponent(currentSong.id)}&provider=jiosaavn`
-        );
-
-        if (streamRes.ok) {
-          const streamData = await streamRes.json();
-          if (streamData.streamUrl) {
-            audio.src = streamData.streamUrl;
-            audio.load();
-            if (isPlaying) await audio.play();
-            setLoading(false);
-            return;
-          }
-        }
-
-        setError(`Could not find "${currentSong.title}" from provider`);
-
-        setLoading(false);
-      } catch (err) {
-        console.error("Error loading song:", err);
-        setError("Failed to load song");
-        setLoading(false);
-      }
-    };
-
-    loadSong();
-  }, [currentSong, isPlaying, setError, setLoading]);
-
-  // Play/Pause
-  useEffect(() => {
-    if (!audioRef.current || !currentSong) return;
-
-    if (isPlaying) {
-      audioRef.current.play().catch(() => {
-        // Autoplay blocked — user gesture needed
+    if (!currentSong || !audio) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let blobUrl: string | undefined;
+    const active = () =>
+      !signal.aborted && usePlayerStore.getState().currentSong === currentSong;
+    const fail = () => {
+      if (!active()) return;
+      // A failure on one listener's device must not skip the track for everyone.
+      usePlayerStore.setState({
+        isLoading: false,
+        error: "Unable to load this track",
       });
-    } else {
-      audioRef.current.pause();
-    }
-  }, [isPlaying, currentSong]);
+    };
+    usePlayerStore.setState({ isLoading: true, duration: 0, error: null });
+    resolveSource(currentSong, signal)
+      .then((source) => {
+        if (source?.startsWith("blob:")) blobUrl = source;
+        if (!active()) {
+          if (blobUrl) URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        if (!source) return fail();
+        setBlocked(false);
+        audio.ontimeupdate = () => {
+          if (active())
+            usePlayerStore.getState().setProgress(audio.currentTime);
+        };
+        audio.ondurationchange = () => {
+          if (active() && Number.isFinite(audio.duration))
+            usePlayerStore.getState().setDuration(audio.duration);
+        };
+        audio.onended = () => {
+          if (!active() || !audio.ended || !usePlayerStore.getState().isPlaying)
+            return;
+          const room = useRoomStore.getState();
+          if (room.room && room.state?.current?.id !== currentSong.id) return;
+          usePlayerStore.getState().next();
+        };
+        audio.onerror = fail;
+        audio.onloadedmetadata = () => {
+          const { seekTo } = usePlayerStore.getState();
+          if (seekTo !== null) {
+            audio.currentTime = seekTo;
+            usePlayerStore.setState({ seekTo: null });
+          }
+          alignRoomAudio(audio, true);
+        };
+        audio.oncanplay = () => {
+          if (active()) usePlayerStore.getState().setLoading(false);
+        };
+        audio.src = source;
+        audio.load();
+        audio.playbackRate = usePlayerStore.getState().playbackSpeed;
+        if (usePlayerStore.getState().isPlaying) resume();
+      })
+      .catch(fail);
 
-  // Volume
+    return () => {
+      controller.abort();
+      audio.ontimeupdate =
+        audio.ondurationchange =
+        audio.onended =
+        audio.onerror =
+        audio.onloadedmetadata =
+        audio.oncanplay =
+          null;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [currentSong, resume, retryCount]);
+
   useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.volume = isMuted ? 0 : volume;
-    }
+    if (isPlaying) resume();
+    else audioRef.current?.pause();
+  }, [isPlaying, resume]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = isMuted ? 0 : volume;
   }, [volume, isMuted]);
 
-  // Playback speed
   useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.playbackRate = playbackSpeed;
-    }
+    if (audioRef.current) audioRef.current.playbackRate = playbackSpeed;
   }, [playbackSpeed]);
 
-  // Listen for external seek requests
   useEffect(() => {
-    if (seekTo !== null && audioRef.current) {
-      seekingRef.current = true;
-      if (audioRef.current.readyState >= 1) {
-        audioRef.current.currentTime = seekTo;
-      }
-      seek(seekTo);
-      usePlayerStore.setState({ seekTo: null });
-      seekingRef.current = false;
+    const audio = audioRef.current;
+    if (seekTo !== null && audio?.readyState) {
+      audio.currentTime = seekTo;
+      usePlayerStore.setState({ seekTo: null, progress: seekTo });
     }
-  }, [seekTo, seek]);
-
-  // Seek handler
-  const handleSeek = useCallback(
-    (time: number) => {
-      if (audioRef.current) {
-        seekingRef.current = true;
-        audioRef.current.currentTime = time;
-        seek(time);
-        seekingRef.current = false;
-      }
-    },
-    [seek]
-  );
+  }, [seekTo]);
 
   // MediaSession API for lock screen controls
   useEffect(() => {
@@ -257,18 +206,23 @@ export function useAudioPlayer() {
     });
 
     navigator.mediaSession.setActionHandler("play", () =>
-      usePlayerStore.getState().play()
+      usePlayerStore.getState().play(),
     );
     navigator.mediaSession.setActionHandler("pause", () =>
-      usePlayerStore.getState().pause()
+      usePlayerStore.getState().pause(),
     );
     navigator.mediaSession.setActionHandler("previoustrack", () =>
-      usePlayerStore.getState().previous()
+      usePlayerStore.getState().previous(),
     );
     navigator.mediaSession.setActionHandler("nexttrack", () =>
-      usePlayerStore.getState().next()
+      usePlayerStore.getState().next(),
     );
   }, [currentSong]);
 
-  return { handleSeek, audioRef };
+  return {
+    blocked: blocked && isPlaying,
+    resume,
+    failed: Boolean(error && currentSong && isPlaying),
+    retry: () => setRetryCount((count) => count + 1),
+  };
 }

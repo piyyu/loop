@@ -25,9 +25,9 @@ export interface ThemeColors {
 
 export const THEMES: Record<ThemeId, ThemeColors> = {
   classic: {
-    body: "#E8E8ED",
-    screen: "#B8C9A3",
-    screenText: "#1a1a1a",
+    body: "#d8d8d6",
+    screen: "#c4ceae",
+    screenText: "#1d281f",
     wheelOuter: "#E0E0E0",
     wheelInner: "#F5F5F5",
     wheelText: "#333333",
@@ -46,8 +46,8 @@ export const THEMES: Record<ThemeId, ThemeColors> = {
   },
   pink: {
     body: "#F5C6D0",
-    screen: "#B8C9A3",
-    screenText: "#1a1a1a",
+    screen: "#c4ceae",
+    screenText: "#1d281f",
     wheelOuter: "#F0B8C4",
     wheelInner: "#F5D0D8",
     wheelText: "#333333",
@@ -56,8 +56,8 @@ export const THEMES: Record<ThemeId, ThemeColors> = {
   },
   blue: {
     body: "#A8C8E8",
-    screen: "#B8C9A3",
-    screenText: "#1a1a1a",
+    screen: "#c4ceae",
+    screenText: "#1d281f",
     wheelOuter: "#98B8D8",
     wheelInner: "#B8D0E8",
     wheelText: "#333333",
@@ -66,8 +66,8 @@ export const THEMES: Record<ThemeId, ThemeColors> = {
   },
   green: {
     body: "#A8D8A8",
-    screen: "#B8C9A3",
-    screenText: "#1a1a1a",
+    screen: "#c4ceae",
+    screenText: "#1d281f",
     wheelOuter: "#98C898",
     wheelInner: "#B8D8B8",
     wheelText: "#333333",

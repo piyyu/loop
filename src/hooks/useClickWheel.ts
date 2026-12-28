@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useEffect } from "react";
+import { useCallback, useRef } from "react";
 import { useSettingsStore } from "@/stores/settings-store";
 
 interface ClickWheelState {
@@ -31,13 +31,10 @@ export function useClickWheel({
 
   const hapticEnabled = useSettingsStore((s) => s.hapticFeedback);
 
-  const getAngle = useCallback(
-    (clientX: number, clientY: number): number => {
-      const { x, y } = centerRef.current;
-      return Math.atan2(clientY - y, clientX - x) * (180 / Math.PI);
-    },
-    []
-  );
+  const getAngle = useCallback((clientX: number, clientY: number): number => {
+    const { x, y } = centerRef.current;
+    return Math.atan2(clientY - y, clientX - x) * (180 / Math.PI);
+  }, []);
 
   const handleStart = useCallback(
     (clientX: number, clientY: number, element: HTMLElement) => {
@@ -62,16 +59,12 @@ export function useClickWheel({
       accumulatedRef.current = 0;
       stateRef.current.isRotating = true;
     },
-    [getAngle]
+    [getAngle],
   );
 
   const handleMove = useCallback(
     (clientX: number, clientY: number) => {
-      if (
-        lastAngleRef.current === null ||
-        !stateRef.current.isRotating
-      )
-        return;
+      if (lastAngleRef.current === null || !stateRef.current.isRotating) return;
 
       const currentAngle = getAngle(clientX, clientY);
       let delta = currentAngle - lastAngleRef.current;
@@ -103,7 +96,7 @@ export function useClickWheel({
         accumulatedRef.current = 0;
       }
     },
-    [getAngle, sensitivity, onScrollUp, onScrollDown, hapticEnabled]
+    [getAngle, sensitivity, onScrollUp, onScrollDown, hapticEnabled],
   );
 
   const handleEnd = useCallback(() => {
@@ -133,11 +126,10 @@ export function useClickWheel({
         handleEnd();
       },
     }),
-    [handleStart, handleMove, handleEnd]
+    [handleStart, handleMove, handleEnd],
   );
 
   return {
     wheelProps,
-    isRotating: stateRef.current.isRotating,
   };
 }

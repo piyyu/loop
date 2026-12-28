@@ -1,14 +1,11 @@
 "use client";
 
 import { create } from "zustand";
-import type {
-  ScreenId,
-  Screen,
-  TransitionDirection,
-} from "@/types/navigation";
+import type { ScreenId, Screen, TransitionDirection } from "@/types/navigation";
 
 interface NavigationStore {
   // State
+  searchQuery: string;
   screenStack: Screen[];
   currentScreen: Screen;
   selectedIndex: number;
@@ -17,6 +14,7 @@ interface NavigationStore {
 
   // Actions
   push: (screen: Screen) => void;
+  jump: (screen: Screen) => void;
   pop: () => void;
   goHome: () => void;
   scrollUp: () => void;
@@ -28,43 +26,34 @@ interface NavigationStore {
 
 const HOME_SCREEN: Screen = {
   id: "home",
-  title: "Loop",
+  title: "Main Menu",
   items: [
     {
       id: "playlists",
       label: "Playlists",
-      icon: "☰",
       screen: "playlists",
       hasArrow: true,
     },
     {
       id: "favorites",
       label: "Favorites",
-      icon: "♥",
       screen: "favorites",
       hasArrow: true,
     },
     {
-      id: "search",
-      label: "Search",
-      icon: "⌕",
-      screen: "search",
+      id: "recently-played",
+      label: "Recently Played",
+      screen: "recently-played",
       hasArrow: true,
     },
     {
-      id: "party",
-      label: "Listen Together",
-      icon: "∞",
-      screen: "party",
+      id: "downloads",
+      label: "Downloads",
+      screen: "downloads",
       hasArrow: true,
     },
-    {
-      id: "settings",
-      label: "Settings",
-      icon: "⚙",
-      screen: "settings",
-      hasArrow: true,
-    },
+    { id: "search", label: "Search", screen: "search", hasArrow: true },
+    { id: "party", label: "Listen Together", screen: "party", hasArrow: true },
   ],
 };
 
@@ -116,6 +105,7 @@ export const SCREEN_DEFINITIONS: Partial<Record<ScreenId, Screen>> = {
 };
 
 export const useNavigationStore = create<NavigationStore>((set, get) => ({
+  searchQuery: "",
   // Initial state
   screenStack: [HOME_SCREEN],
   currentScreen: HOME_SCREEN,
@@ -135,6 +125,17 @@ export const useNavigationStore = create<NavigationStore>((set, get) => ({
 
     // Reset transition flag
     setTimeout(() => set({ isTransitioning: false }), 350);
+  },
+
+  jump: (screen) => {
+    if (screen.id === "home") return get().goHome();
+    if (screen.id === get().currentScreen.id) return;
+    set({
+      screenStack: [HOME_SCREEN, screen],
+      currentScreen: screen,
+      selectedIndex: 0,
+      transitionDirection: "left",
+    });
   },
 
   pop: () => {

@@ -1,5 +1,5 @@
+import { readRoom, removeMember } from "@/lib/rooms";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 
 /**
  * POST /api/rooms/[code]/leave — remove a member from the room.
@@ -7,33 +7,28 @@ import { prisma } from "@/lib/prisma";
  */
 export async function POST(
   request: NextRequest,
-  ctx: { params: Promise<{ code: string }> }
+  ctx: { params: Promise<{ code: string }> },
 ) {
   try {
     const { code } = await ctx.params;
     const { memberId } = await request.json();
     if (!memberId) {
-      return NextResponse.json(
-        { error: "memberId required" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "memberId required" }, { status: 400 });
     }
 
-    const room = await prisma.room.findUnique({
-      where: { code: code.toUpperCase() },
-    });
+    const room = await readRoom(code);
 
     if (!room) {
       return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
 
-    await prisma.roomMember.deleteMany({
-      where: { roomId: room.id, memberId },
-    });
-
+    await removeMember(room, memberId);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Leave room error:", error);
-    return NextResponse.json({ error: "Failed to leave room" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to leave room" },
+      { status: 500 },
+    );
   }
 }

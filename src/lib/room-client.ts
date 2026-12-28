@@ -19,15 +19,20 @@ function randomId(): string {
   return `m-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
 }
 
-/** Persistent per-browser listener identity */
+// Separate tabs can listen and leave independently. Restore the same identity on reload.
+let tabIdentity: MemberIdentity | undefined;
 export function getMemberIdentity(): MemberIdentity {
   if (typeof window === "undefined") {
     return { memberId: "", name: "Listener" };
   }
 
+  if (tabIdentity) return tabIdentity;
   try {
-    const raw = localStorage.getItem(IDENTITY_KEY);
-    if (raw) return JSON.parse(raw) as MemberIdentity;
+    const raw = sessionStorage.getItem(IDENTITY_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as MemberIdentity;
+      if (saved?.memberId && saved?.name) return (tabIdentity = saved);
+    }
   } catch {
     // fall through to create
   }
@@ -36,28 +41,50 @@ export function getMemberIdentity(): MemberIdentity {
     memberId: randomId(),
     name: `Guest ${Math.floor(Math.random() * 900 + 100)}`,
   };
-  localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+  tabIdentity = identity;
+  try {
+    const saved = localStorage.getItem(IDENTITY_KEY);
+    if (saved) identity.name = JSON.parse(saved)?.name || identity.name;
+    sessionStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+  } catch {
+    /* storage is optional */
+  }
   return identity;
 }
 
 export function setMemberName(name: string): void {
   const identity = getMemberIdentity();
-  localStorage.setItem(
-    IDENTITY_KEY,
-    JSON.stringify({ ...identity, name })
-  );
+  tabIdentity = { ...identity, name };
+  try {
+    sessionStorage.setItem(IDENTITY_KEY, JSON.stringify(tabIdentity));
+    localStorage.setItem(IDENTITY_KEY, JSON.stringify({ name }));
+  } catch {
+    /* storage is optional */
+  }
 }
 
 export function rememberRoom(code: string): void {
-  localStorage.setItem(LAST_ROOM_KEY, code);
+  try {
+    localStorage.setItem(LAST_ROOM_KEY, code);
+  } catch {
+    /* optional */
+  }
 }
 
 export function getRememberedRoom(): string | null {
-  return localStorage.getItem(LAST_ROOM_KEY);
+  try {
+    return localStorage.getItem(LAST_ROOM_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function forgetRoom(): void {
-  localStorage.removeItem(LAST_ROOM_KEY);
+  try {
+    localStorage.removeItem(LAST_ROOM_KEY);
+  } catch {
+    /* optional */
+  }
 }
 
 /**
@@ -65,16 +92,16 @@ export function forgetRoom(): void {
  * offset = serverTime - clientTime, so serverNow ≈ Date.now() + offset.
  */
 export async function measureClockOffset(): Promise<number> {
-  const t0 = performance.now();
+  const t0 = Date.now();
   const res = await fetch("/api/time", { cache: "no-store" });
-  const t1 = performance.now();
+  const t1 = Date.now();
   if (!res.ok) throw new Error("time fetch failed");
 
   const { t } = (await res.json()) as { t: number };
   const rtt = t1 - t0;
   // Server reported time at roughly the midpoint of our request
   const serverAtMidpoint = t + rtt / 2;
-  return serverAtMidpoint - performance.timeOrigin - t1;
+  return serverAtMidpoint - t1;
 }
 
 /**

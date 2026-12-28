@@ -16,7 +16,16 @@ export function useKeyboard() {
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      // Ignore if user is typing in an input
+      if (e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey) return;
+      if (
+        (e.key === "Enter" || e.key === " ") &&
+        e.target instanceof HTMLButtonElement
+      )
+        return;
+      if (e.key === "Escape" && e.target instanceof HTMLInputElement) {
+        e.target.blur();
+        return;
+      }
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
@@ -27,11 +36,13 @@ export function useKeyboard() {
       switch (e.key) {
         case "ArrowUp":
           e.preventDefault();
+          if (e.target instanceof HTMLButtonElement) e.target.blur();
           scrollUp();
           break;
 
         case "ArrowDown":
           e.preventDefault();
+          if (e.target instanceof HTMLButtonElement) e.target.blur();
           scrollDown();
           break;
 

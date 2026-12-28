@@ -17,7 +17,11 @@ export interface MusicProvider {
    * Search for a song by query string.
    * Optionally filter by artist name for better matching.
    */
-  searchSong(query: string, artist?: string): Promise<ProviderSong[]>;
+  searchSong(
+    query: string,
+    artist?: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderSong[]>;
 
   /**
    * Get a specific song by its provider-specific ID.

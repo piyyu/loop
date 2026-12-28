@@ -3,11 +3,9 @@
 import { useEffect } from "react";
 import { useRoomStore } from "@/stores/room-store";
 import { usePlayerStore } from "@/stores/player-store";
-import type { QueuedSong, SharedPlaybackState } from "@/types/room";
+import { getAudioElement } from "@/lib/audio-registry";
+import type { QueuedSong } from "@/types/room";
 import type { Song } from "@/types/music";
-
-const DRIFT_HARD_SEEK_MS = 400;
-const TICK_INTERVAL_MS = 500;
 
 function queuedToSong(q: QueuedSong): Song {
   return {
@@ -23,64 +21,88 @@ function queuedToSong(q: QueuedSong): Song {
   };
 }
 
-/**
- * useRoomSync — the listen-together sync engine.
- *
- * Derives the expected playback position from the shared server timestamp
- * (never accumulates locally) and nudges the local player to match:
- * - song change  → load the room's queue
- * - play/pause   → follow
- * - drift >400ms → hard seek (rate-nudge is a future refinement)
- */
-export function useRoomSync() {
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const room = useRoomStore.getState();
-      if (!room.room || !room.state) return;
+// Read the media clock directly. Browser timeupdate events can lag by hundreds of ms.
+export function alignRoomAudio(audio: HTMLAudioElement, force = false) {
+  const room = useRoomStore.getState();
+  const state = room.state;
+  const player = usePlayerStore.getState();
+  if (
+    !state?.current ||
+    state.current.id !== player.currentSong?.id ||
+    !audio.readyState ||
+    audio.seeking ||
+    audio.error
+  )
+    return;
 
-      const st: SharedPlaybackState = room.state;
-      const player = usePlayerStore.getState();
-
-      // Room is idle — silence any room-driven playback
-      if (!st.current) {
-        if (player.isPlaying && player.queue.every(isRoomSong)) {
-          player.pause();
-        }
-        return;
-      }
-
-      // Load the room song (+ upcoming queue) when it differs locally
-      if (player.currentSong?.id !== st.current.id) {
-        const songs = [st.current, ...st.queue].map(queuedToSong);
-        const wasPlaying = st.isPlaying;
-        player.setQueue(songs, 0);
-        if (!wasPlaying) usePlayerStore.getState().pause();
-        return; // wait for load before drift checks
-      }
-
-      // Follow play/pause transitions
-      if (player.isPlaying !== st.isPlaying) {
-        if (st.isPlaying) player.play();
-        else player.pause();
-        return;
-      }
-
-      // Drift correction while playing
-      if (!st.isPlaying || !player.isPlaying) return;
-      if (player.isLoading || player.duration === 0) return;
-
-      const expectedSec = room.expectedPositionMs() / 1000;
-      const driftMs = (player.progress - expectedSec) * 1000;
-      if (Math.abs(driftMs) > DRIFT_HARD_SEEK_MS) {
-        player.requestSeek(Math.max(0, expectedSec), false);
-      }
-    }, TICK_INTERVAL_MS);
-
-    return () => clearInterval(timer);
-  }, []);
+  const target = room.expectedPositionMs() / 1000;
+  const drift = target - audio.currentTime;
+  if (Math.abs(drift) > (force || !state.isPlaying ? 0.08 : 0.45)) {
+    audio.currentTime = Number.isFinite(audio.duration)
+      ? Math.min(target, audio.duration)
+      : target;
+  }
 }
 
-/** Songs injected by the room carry an empty spotifyId */
-function isRoomSong(song: Song): boolean {
-  return song.spotifyId === "";
+// Only user controls write to the server. Applying a snapshot must never broadcast
+// another action, even when a follower joins paused or receives a new queue.
+export function followRoom() {
+  const { state, expectedPositionMs } = useRoomStore.getState();
+  const player = usePlayerStore.getState();
+  if (!state?.current) {
+    player.clearQueue();
+    return;
+  }
+  const changed =
+    player.currentSong?.id !== state.current.id ||
+    player.currentSong.streamUrl !== state.current.streamUrl ||
+    Boolean(player.error);
+  const currentSong = changed
+    ? queuedToSong(state.current)
+    : player.currentSong!;
+  const queue = [currentSong, ...state.queue.map(queuedToSong)];
+  usePlayerStore.setState({
+    currentSong,
+    queue,
+    originalQueue: queue,
+    queueIndex: 0,
+    isPlaying: state.isPlaying,
+    playbackSpeed: 1,
+    shuffle: false,
+    repeat: "off",
+    seekTo: null,
+    ...(changed && {
+      progress: expectedPositionMs() / 1000,
+      duration: 0,
+      isLoading: true,
+      error: null,
+    }),
+  });
+  const audio = getAudioElement();
+  if (audio && !changed) alignRoomAudio(audio, true);
+}
+
+export function useRoomSync() {
+  useEffect(() => {
+    if (useRoomStore.getState().room) followRoom();
+    const unsubscribe = useRoomStore.subscribe((room, previous) => {
+      if (
+        room.room?.code !== previous.room?.code ||
+        room.state?.rev !== previous.state?.rev
+      ) {
+        followRoom();
+      }
+    });
+    const correctDrift = () => {
+      const audio = getAudioElement();
+      if (audio && !audio.ended) alignRoomAudio(audio);
+    };
+    const timer = setInterval(correctDrift, 750);
+    document.addEventListener("visibilitychange", correctDrift);
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+      document.removeEventListener("visibilitychange", correctDrift);
+    };
+  }, []);
 }

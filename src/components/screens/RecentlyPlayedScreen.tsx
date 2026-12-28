@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePlayerStore } from "@/stores/player-store";
 import { useNavigationStore } from "@/stores/navigation-store";
 import { MenuList } from "@/components/ipod/MenuList";
 import type { MenuItem } from "@/types/navigation";
@@ -13,7 +14,8 @@ import { formatTime } from "@/utils/format";
  */
 export function RecentlyPlayedScreen() {
   const { push } = useNavigationStore();
-  const [songs, setSongs] = useState<Song[]>([]);
+  const recent = usePlayerStore((s) => s.recent);
+  const [history, setSongs] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -33,10 +35,20 @@ export function RecentlyPlayedScreen() {
     fetchHistory();
   }, []);
 
-  if (loading) {
+  const songs = [
+    ...recent,
+    ...history.filter((s) => !recent.some((track) => track.id === s.id)),
+  ];
+  if (loading && !songs.length) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div style={{ fontFamily: "Chicago, system-ui", fontSize: "12px", color: "#5A6A4A" }}>
+        <div
+          style={{
+            fontFamily: "Chicago, system-ui",
+            fontSize: "12px",
+            color: "#5A6A4A",
+          }}
+        >
           <div className="animate-spin text-2xl mb-2 text-center">⟳</div>
           <div className="text-center">Loading...</div>
         </div>
@@ -47,7 +59,14 @@ export function RecentlyPlayedScreen() {
   if (songs.length === 0) {
     return (
       <div className="flex items-center justify-center h-full px-6">
-        <div className="text-center" style={{ fontFamily: "Chicago, system-ui", fontSize: "12px", color: "#5A6A4A" }}>
+        <div
+          className="text-center"
+          style={{
+            fontFamily: "Chicago, system-ui",
+            fontSize: "12px",
+            color: "#5A6A4A",
+          }}
+        >
           No listening history yet
         </div>
       </div>
@@ -57,7 +76,8 @@ export function RecentlyPlayedScreen() {
   const items: MenuItem[] = songs.map((song, index) => ({
     id: `${song.id}-${index}`,
     label: song.title,
-    icon: "⟲",
+    albumArt: song.albumArt,
+    icon: "♬",
     subtitle: `${song.artist} · ${formatTime(song.duration)}`,
     action: () => {
       startPlayback(songs, index);

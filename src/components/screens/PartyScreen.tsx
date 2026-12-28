@@ -3,113 +3,85 @@
 import { useState } from "react";
 import { useNavigationStore } from "@/stores/navigation-store";
 import { useRoomStore } from "@/stores/room-store";
-import { getRememberedRoom, setMemberName } from "@/lib/room-client";
+import {
+  getMemberIdentity,
+  getRememberedRoom,
+  setMemberName,
+} from "@/lib/room-client";
 import { MenuList } from "@/components/ipod/MenuList";
 import { unlockAudio } from "@/lib/audio-registry";
 import type { MenuItem } from "@/types/navigation";
 
-/**
- * Listen Together entry screen — rejoin the last room, create or join one.
- */
 export function PartyScreen() {
-  const { push, pop } = useNavigationStore();
-  const room = useRoomStore((s) => s.room);
-  const joining = useRoomStore((s) => s.joining);
-  const error = useRoomStore((s) => s.error);
-  const createRoom = useRoomStore((s) => s.createRoom);
-  const joinRoom = useRoomStore((s) => s.joinRoom);
-  const [busy, setBusy] = useState(false);
+  const { jump } = useNavigationStore();
+  const { room, joining, error, createRoom, joinRoom } = useRoomStore();
+  const [name, setName] = useState(() => getMemberIdentity().name);
+  const remembered = getRememberedRoom();
 
-  const rememberedCode = typeof window !== "undefined" ? getRememberedRoom() : null;
-  const activeCode = room?.code ?? null;
-
-  const openRoom = () => {
-    useNavigationStore.getState().goHome(); // reset selection state
-    push({ id: "party-room", title: activeCode ?? "Party" });
-  };
-
-  const handleCreate = async () => {
-    setBusy(true);
+  async function enter(code?: string) {
+    if (joining) return;
     unlockAudio();
-    if (await createRoom()) {
-      openRoom();
+    if (name.trim() && name.trim() !== getMemberIdentity().name)
+      setMemberName(name.trim());
+    if (await (code ? joinRoom(code) : createRoom())) {
+      jump({ id: "party-room", title: "Listen Together" });
     }
-    setBusy(false);
-  };
-
-  const handleRejoin = async (code: string) => {
-    setBusy(true);
-    unlockAudio();
-    if (await joinRoom(code)) {
-      openRoom();
-    }
-    setBusy(false);
-  };
-
-  const items: MenuItem[] = [];
-
-  // Already connected to a room — jump back in
-  if (activeCode) {
-    items.push({
-      id: "current",
-      label: `Back to Room ${activeCode}`,
-      icon: "▶",
-      action: openRoom,
-    });
   }
-
-  // Remembered from a previous session
-  if (rememberedCode && rememberedCode !== activeCode) {
+  const items: MenuItem[] = room
+    ? [
+        {
+          id: "current",
+          label: "Return to " + room.code,
+          action: () => jump({ id: "party-room", title: "Listen Together" }),
+        },
+      ]
+    : [
+        {
+          id: "create",
+          label: joining ? "Connecting…" : "Create a Room",
+          subtitle: "Share a four-character code with friends",
+          hasArrow: true,
+          action: () => void enter(),
+        },
+        {
+          id: "join",
+          label: "Join with Code",
+          hasArrow: true,
+          action: () => {
+            if (joining) return;
+            if (name.trim() && name.trim() !== getMemberIdentity().name)
+              setMemberName(name.trim());
+            useRoomStore.setState({ error: null });
+            useNavigationStore
+              .getState()
+              .push({ id: "party-join", title: "Join a Room" });
+          },
+        },
+      ];
+  if (!room && remembered)
     items.push({
       id: "rejoin",
-      label: `Rejoin ${rememberedCode}`,
-      subtitle: "From your last visit",
-      action: () => void handleRejoin(rememberedCode),
+      label: "Rejoin " + remembered,
+      action: () => void enter(remembered),
       hasArrow: true,
     });
-  }
-
-  items.push(
-    {
-      id: "create",
-      label: joining || busy ? "Creating…" : "Create a Room",
-      icon: "+",
-      action: () => void handleCreate(),
-      hasArrow: true,
-    },
-    {
-      id: "join",
-      label: "Join with Code…",
-      icon: "→",
-      screen: "party-join" as const,
-      hasArrow: true,
-    },
-    {
-      id: "name",
-      label: "Your Name",
-      subtitle: "Shown to others in the room",
-      action: () => {
-        const name = window.prompt("Your display name");
-        if (name && name.trim()) setMemberName(name.trim().slice(0, 24));
-        pop(); // refresh subtitles on re-entry
-      },
-    }
-  );
-
   return (
-    <div className="h-full flex flex-col">
+    <div className="flex h-full flex-col">
+      <label className="flex items-center gap-3 px-5 py-3 text-sm font-bold">
+        Your name
+        <input
+          type="text"
+          className="min-w-0 flex-1 rounded-md border border-current/40 px-3 py-2 text-base font-normal"
+          autoComplete="off"
+          maxLength={24}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
       {error && (
-        <div
-          className="px-3 py-1.5 text-center"
-          style={{
-            fontFamily: "'Chicago', 'SF Pro Text', system-ui",
-            fontSize: "10px",
-            color: "#8a2f2f",
-          }}
-          role="alert"
-        >
+        <p className="px-5 text-sm" role="alert">
           {error}
-        </div>
+        </p>
       )}
       <MenuList items={items} />
     </div>

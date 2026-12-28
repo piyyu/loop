@@ -1,7 +1,5 @@
+import { generateRoomCode, createRoom, snapshot } from "@/lib/rooms";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { generateRoomCode, serializeState } from "@/lib/rooms";
-import { emptyRoomState } from "@/types/room";
 
 /**
  * POST /api/rooms — create a new listen-together room.
@@ -13,7 +11,7 @@ export async function POST(request: NextRequest) {
     if (!hostMemberId) {
       return NextResponse.json(
         { error: "hostMemberId required" },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -21,25 +19,8 @@ export async function POST(request: NextRequest) {
     for (let attempt = 0; attempt < 5; attempt++) {
       const code = generateRoomCode();
       try {
-        const room = await prisma.room.create({
-          data: {
-            code,
-            hostMemberId,
-            state: emptyRoomState() as unknown as object,
-            members: {
-              create: { memberId: hostMemberId, name: hostName || null },
-            },
-          },
-        });
-
-        return NextResponse.json({
-          room: {
-            code: room.code,
-            hostMemberId: room.hostMemberId,
-          },
-          members: [{ memberId: hostMemberId, name: hostName || null }],
-          state: serializeState(room.state),
-        });
+        const room = await createRoom(code, hostMemberId, hostName || null);
+        return NextResponse.json({ ...snapshot(room), serverTime: Date.now() });
       } catch (err) {
         // Unique constraint violation on code — retry with a new code
         if (
@@ -57,10 +38,13 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(
       { error: "Could not allocate room code" },
-      { status: 500 }
+      { status: 500 },
     );
   } catch (error) {
     console.error("Create room error:", error);
-    return NextResponse.json({ error: "Failed to create room" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to create room" },
+      { status: 500 },
+    );
   }
 }

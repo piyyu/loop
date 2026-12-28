@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { motion } from "framer-motion";
+import { useState, useEffect, useRef } from "react";
+import { useRoomStore } from "@/stores/room-store";
 import { usePlayerStore } from "@/stores/player-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { formatSeconds } from "@/utils/format";
@@ -13,8 +13,6 @@ import {
   SkipBack,
   Shuffle,
   Repeat,
-  Volume2,
-  VolumeX,
   Heart,
   Download,
   Loader2,
@@ -33,26 +31,27 @@ export function NowPlayingScreen() {
     duration,
     shuffle,
     repeat,
-    volume,
     isLoading,
     error,
     requestSeek,
     togglePlay,
     toggleShuffle,
     cycleRepeat,
-    setVolume,
     next,
     previous,
   } = usePlayerStore();
+  const { room, error: roomError } = useRoomStore();
   const { darkMode } = useSettingsStore();
 
+  const dragging = useRef(false);
+  const [preview, setPreview] = useState<number | null>(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [isDownloaded, setIsDownloaded] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
 
-  const textColor = darkMode ? "#C8D8B8" : "#1a1a1a";
-  const mutedColor = darkMode ? "#8A9A7A" : "#5A6A4A";
-  const progressBg = darkMode ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.1)";
+  const textColor = "var(--ink)";
+  const mutedColor = "var(--ink)";
+
   const progressFill = darkMode ? "#7AA05A" : "#4A7A2A";
 
   // Check favorited & downloaded states when currentSong changes
@@ -69,7 +68,9 @@ export function NowPlayingScreen() {
       .then((res) => res.json())
       .then((data) => {
         const favs = data.songs || [];
-        setIsFavorite(favs.some((s: any) => s.id === currentSong.id));
+        setIsFavorite(
+          favs.some((s: { id: string }) => s.id === currentSong.id),
+        );
       })
       .catch(() => {});
   }, [currentSong]);
@@ -115,7 +116,7 @@ export function NowPlayingScreen() {
         let downloadUrl = currentSong.streamUrl;
         if (!downloadUrl) {
           const resStream = await fetch(
-            `/api/music/stream?id=${encodeURIComponent(currentSong.id)}&provider=jiosaavn`
+            `/api/music/stream?id=${encodeURIComponent(currentSong.id)}&provider=jiosaavn`,
           );
           if (resStream.ok) {
             const dataStream = await resStream.json();
@@ -164,41 +165,23 @@ export function NowPlayingScreen() {
             color: mutedColor,
           }}
         >
-          No song playing
+          {roomError ||
+            (room ? "Waiting for shared playback…" : "No song playing")}
         </div>
       </div>
     );
   }
 
-  const progressPercent = duration > 0 ? (progress / duration) * 100 : 0;
-
-  const handleProgressBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (duration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const width = rect.width;
-    const newProgress = Math.max(0, Math.min(duration, (clickX / width) * duration));
-    requestSeek(newProgress);
-  };
-
-  const handleVolumeBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const width = rect.width;
-    const newVolume = Math.max(0, Math.min(1, clickX / width));
-    setVolume(newVolume);
-  };
-
   return (
-    <div className="h-full flex flex-col px-4 py-3 justify-between select-none">
+    <div className="now-playing h-full flex flex-col px-4 py-3 justify-between select-none overflow-y-auto">
       {/* Song details + album art section */}
       <div className="flex gap-4 items-center flex-1 min-h-0">
         {/* Album art with subtle rotate on play */}
         <div
           className="relative flex-shrink-0 rounded-lg overflow-hidden shadow-md"
           style={{
-            width: "105px",
-            height: "105px",
+            width: "min(32%, 165px, max(80px, 100cqh - 140px))",
+            aspectRatio: "1",
             background: darkMode ? "#1A2A1A" : "#8A9A7A",
           }}
         >
@@ -225,7 +208,7 @@ export function NowPlayingScreen() {
             onClick={togglePlay}
             style={{
               color: textColor,
-              fontSize: "15px",
+              fontSize: "clamp(16px, 2vw, 22px)",
               fontFamily: "Chicago, system-ui",
             }}
           >
@@ -241,7 +224,7 @@ export function NowPlayingScreen() {
             {currentSong.artist}
           </div>
           <div
-            className="truncate mt-0.5 text-[10px]"
+            className="truncate mt-0.5 text-xs"
             style={{
               color: mutedColor,
               fontFamily: "Chicago, system-ui",
@@ -255,20 +238,20 @@ export function NowPlayingScreen() {
           <div className="flex gap-3 mt-2 flex-wrap">
             <button
               onClick={toggleFavoriteState}
-              className="flex items-center gap-1 text-[10px] cursor-pointer hover:opacity-80 transition-opacity active:scale-95"
+              className="flex items-center gap-1 text-xs cursor-pointer hover:opacity-80 transition-opacity active:scale-95"
               style={{
                 color: isFavorite ? "#D94A4A" : mutedColor,
                 fontFamily: "Chicago, system-ui",
               }}
               title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
             >
-              <Heart size={11} fill={isFavorite ? "currentColor" : "none"} />
+              <Heart size={15} fill={isFavorite ? "currentColor" : "none"} />
               <span>{isFavorite ? "Liked" : "Like"}</span>
             </button>
             <button
               onClick={toggleDownloadState}
               disabled={isDownloading}
-              className="flex items-center gap-1 text-[10px] cursor-pointer hover:opacity-80 transition-opacity active:scale-95 disabled:opacity-50"
+              className="flex items-center gap-1 text-xs cursor-pointer hover:opacity-80 transition-opacity active:scale-95 disabled:opacity-50"
               style={{
                 color: isDownloaded ? progressFill : mutedColor,
                 fontFamily: "Chicago, system-ui",
@@ -276,16 +259,16 @@ export function NowPlayingScreen() {
               title={isDownloaded ? "Delete offline file" : "Download song"}
             >
               {isDownloading ? (
-                <Loader2 size={11} className="animate-spin" />
+                <Loader2 size={15} className="animate-spin" />
               ) : (
-                <Download size={11} />
+                <Download size={15} />
               )}
               <span>
                 {isDownloading
                   ? "Downloading..."
                   : isDownloaded
-                  ? "Offline"
-                  : "Download"}
+                    ? "Offline"
+                    : "Download"}
               </span>
             </button>
           </div>
@@ -293,80 +276,74 @@ export function NowPlayingScreen() {
       </div>
 
       {/* Error message */}
-      {error && (
+      {isLoading && <span className="text-xs">Loading audio…</span>}
+      {(error || roomError) && (
         <div
-          className="text-center py-1 text-[10px] font-bold"
+          className="text-center py-1 text-xs font-bold"
           style={{
             color: "#D94A4A",
             fontFamily: "Chicago, system-ui",
           }}
         >
-          {error}
+          {error || roomError}
         </div>
       )}
 
       {/* Progress controls */}
       <div className="w-full mt-2">
-        <div
-          className="w-full rounded-full overflow-hidden cursor-pointer h-2 bg-neutral-200 dark:bg-neutral-800"
-          onClick={handleProgressBarClick}
-          style={{ background: progressBg }}
-        >
-          <div
-            className="h-full rounded-full transition-all"
-            style={{
-              background: progressFill,
-              width: `${progressPercent}%`,
-            }}
-          />
-        </div>
-
+        <input
+          className="w-full cursor-pointer accent-[var(--ink)]"
+          type="range"
+          min={0}
+          max={duration || 1}
+          value={preview ?? Math.min(progress, duration)}
+          step={0.1}
+          disabled={!duration}
+          aria-label="Playback position"
+          onPointerDown={() => {
+            dragging.current = true;
+          }}
+          onChange={(e) => {
+            const value = Number(e.target.value);
+            if (dragging.current) setPreview(value);
+            else requestSeek(value);
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+            setPreview(null);
+          }}
+          onPointerUp={(e) => {
+            if (dragging.current) requestSeek(Number(e.currentTarget.value));
+            dragging.current = false;
+            setPreview(null);
+          }}
+        />
         {/* Time values */}
-        <div className="flex justify-between mt-1 text-[10px]" style={{ color: mutedColor }}>
-          <span style={{ fontFamily: "Chicago, system-ui" }}>
-            {formatSeconds(progress)}
-          </span>
-          <span style={{ fontFamily: "Chicago, system-ui" }}>
-            -{formatSeconds(Math.max(0, duration - progress))}
-          </span>
-        </div>
-      </div>
-
-      {/* Volume slider */}
-      <div className="flex items-center gap-2 mt-2 px-1">
-        <button
-          onClick={() => setVolume(volume > 0 ? 0 : 0.8)}
-          className="cursor-pointer text-[10px]"
+        <div
+          className="flex justify-between mt-1 text-xs"
           style={{ color: mutedColor }}
         >
-          {volume === 0 ? <VolumeX size={13} /> : <Volume2 size={13} />}
-        </button>
-        <div
-          className="flex-1 rounded-full overflow-hidden cursor-pointer h-1.5 bg-neutral-200 dark:bg-neutral-800"
-          onClick={handleVolumeBarClick}
-          style={{ background: progressBg }}
-        >
-          <div
-            className="h-full rounded-full"
-            style={{
-              background: progressFill,
-              width: `${volume * 100}%`,
-            }}
-          />
+          <span style={{ fontFamily: "Chicago, system-ui" }}>
+            {formatSeconds(preview ?? progress)}
+          </span>
+          <span style={{ fontFamily: "Chicago, system-ui" }}>
+            -{formatSeconds(Math.max(0, duration - (preview ?? progress)))}
+          </span>
         </div>
       </div>
 
       {/* Dedicated hardware buttons row */}
-      <div className="flex items-center justify-between mt-4 px-2">
-        {/* Shuffle */}
-        <button
-          onClick={toggleShuffle}
-          className="p-2 rounded-lg cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/5 active:scale-90"
-          style={{ color: shuffle ? progressFill : mutedColor }}
-          aria-label="Shuffle"
-        >
-          <Shuffle size={16} />
-        </button>
+      <div className="flex items-center justify-evenly mt-1 px-2">
+        {!room && (
+          <button
+            onClick={toggleShuffle}
+            className="p-2 rounded-lg cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/5 active:scale-90"
+            style={{ color: shuffle ? progressFill : mutedColor }}
+            aria-label="Shuffle"
+          >
+            <Shuffle size={16} />
+          </button>
+        )}
 
         {/* Previous */}
         <button
@@ -405,15 +382,16 @@ export function NowPlayingScreen() {
           <SkipForward size={18} fill="currentColor" />
         </button>
 
-        {/* Repeat */}
-        <button
-          onClick={cycleRepeat}
-          className="p-2 rounded-lg cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/5 active:scale-90"
-          style={{ color: repeat !== "off" ? progressFill : mutedColor }}
-          aria-label="Repeat"
-        >
-          <Repeat size={16} />
-        </button>
+        {!room && (
+          <button
+            onClick={cycleRepeat}
+            className="p-2 rounded-lg cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/5 active:scale-90"
+            style={{ color: repeat !== "off" ? progressFill : mutedColor }}
+            aria-label="Repeat"
+          >
+            <Repeat size={16} />
+          </button>
+        )}
       </div>
     </div>
   );

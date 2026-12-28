@@ -1,135 +1,134 @@
 "use client";
 
+import { useState } from "react";
 import { useNavigationStore } from "@/stores/navigation-store";
 import { useRoomStore } from "@/stores/room-store";
 import { formatTime } from "@/utils/format";
 import { MenuList } from "@/components/ipod/MenuList";
 import type { MenuItem } from "@/types/navigation";
+import { Copy, Check } from "lucide-react";
 
-/**
- * Inside a listen-together room: members, shared controls and the queue.
- * Every member can control playback — writes are serialized by the server.
- */
 export function PartyRoomScreen() {
-  const { pop } = useNavigationStore();
-  const room = useRoomStore((s) => s.room);
-  const members = useRoomStore((s) => s.members);
-  const state = useRoomStore((s) => s.state);
-  const connected = useRoomStore((s) => s.connected);
-  const sendAction = useRoomStore((s) => s.sendAction);
-  const leaveRoom = useRoomStore((s) => s.leaveRoom);
-
-  if (!room) {
+  const { goHome, push } = useNavigationStore();
+  const {
+    room,
+    members,
+    state,
+    connected,
+    error,
+    sendAction,
+    leaveRoom,
+    identityRef,
+  } = useRoomStore();
+  const [notice, setNotice] = useState("");
+  if (!room)
     return (
-      <Centered>
-        Not in a room — go back and create or join one.
-      </Centered>
+      <div className="m-auto text-center">
+        <p role="alert">{error || "Room closed"}</p>
+        <button className="underline" onClick={goHome}>
+          Home
+        </button>
+      </div>
+    );
+  const { code } = room;
+  const items: MenuItem[] = [];
+  if (state?.current) {
+    items.push(
+      {
+        id: "now",
+        label: state.current.title,
+        subtitle: state.current.artist,
+        albumArt: state.current.albumArt,
+        hasArrow: true,
+        action: () => push({ id: "now-playing", title: "Now Playing" }),
+      },
+      {
+        id: "playpause",
+        label: state.isPlaying ? "Pause" : "Play",
+        icon: state.isPlaying ? "❙❙" : "▶",
+        action: () =>
+          void sendAction({ type: state.isPlaying ? "pause" : "play" }),
+      },
+      {
+        id: "skip",
+        label: state.queue.length ? "Skip to Next" : "End Playback",
+        action: () => void sendAction({ type: "skip" }),
+      },
     );
   }
-
-  const isHost = room.hostMemberId === useRoomStore.getState().identityRef.memberId;
-
-  const items: MenuItem[] = [
-    {
-      id: "code",
-      label: `Code: ${room.code}`,
-      subtitle: `Share this code — ${members.length} listening`,
-      icon: connected ? "◉" : "◌",
-    },
-  ];
-
-  // Now playing
-  if (state?.current) {
-    items.push({
-      id: "now",
-      label: state.current.title,
-      subtitle: `${state.current.artist} · ${formatTime(state.current.duration)}`,
-      icon: state.isPlaying ? "▶" : "❙❙",
-      action: () => void sendAction({ type: "toggle" }),
-    });
-  }
-
-  // Shared transport
   items.push(
     {
-      id: "playpause",
-      label:
-        !state?.current
-          ? "Nothing Playing"
-          : state.isPlaying
-            ? "Pause"
-            : "Play",
-      icon: state?.isPlaying ? "❙❙" : "▶",
-      action: () => void sendAction({ type: "toggle" }),
+      id: "search",
+      label: "Search for Music",
+      subtitle: state?.current
+        ? "Choose a track to play for everyone"
+        : "Start listening together",
+      screen: "search",
+      hasArrow: true,
     },
-    {
-      id: "skip",
-      label: "Skip to Next",
-      icon: "▶▶",
-      action: () => void sendAction({ type: "skip" }),
-    }
-  );
-
-  // Queue
-  state?.queue.forEach((song, index) => {
-    items.push({
-      id: `q-${song.id}-${index}`,
-      label: song.title,
-      subtitle: `${song.artist} · added by ${song.addedBy || "member"} · ${formatTime(song.duration)}`,
-      icon: "♬",
-      action: () =>
-        void sendAction({
-          type: "play-now",
-          song: song,
-        }),
-    });
-  });
-
-  if (state && state.queue.length === 0) {
-    items.push({
-      id: "queue-empty",
-      label: "Queue is empty",
-      subtitle: "Play songs normally to add them here",
-    });
-  }
-
-  items.push(
     {
       id: "leave",
       label: "Leave Room",
-      icon: "✕",
-      action: async () => {
-        await leaveRoom();
-        pop();
+      action: () => {
+        void leaveRoom();
+        goHome();
       },
     },
-    ...(isHost
-      ? [
-          {
-            id: "host-note",
-            label: "You are the host",
-            subtitle: "Rooms expire after 72h idle",
-          } as MenuItem,
-        ]
-      : [])
   );
-
-  return <MenuList items={items} />;
-}
-
-function Centered({ children }: { children: React.ReactNode }) {
+  state?.queue.forEach((song, i) =>
+    items.push({
+      id: `q-${song.id}-${i}`,
+      label: song.title,
+      icon: "♬",
+      albumArt: song.albumArt,
+      subtitle: `${song.artist} · ${formatTime(song.duration)} · ${song.addedBy || "Guest"}`,
+      action: () => void sendAction({ type: "play-now", song }),
+    }),
+  );
   return (
-    <div className="flex items-center justify-center h-full px-6">
-      <div
-        className="text-center"
-        style={{
-          fontFamily: "'Chicago', 'SF Pro Text', system-ui",
-          fontSize: "12px",
-          color: "#5A6A4A",
-        }}
-      >
-        {children}
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between gap-3 border-b border-current/30 px-5 py-3">
+        <button
+          className="flex items-center gap-2 font-mono text-2xl font-bold tracking-widest"
+          aria-label={"Copy room code " + code}
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(code);
+              setNotice("Copied");
+            } catch {
+              setNotice("Share code " + code);
+            }
+          }}
+        >
+          {code}
+          {notice === "Copied" ? <Check size={16} /> : <Copy size={16} />}
+        </button>
+        <div className="min-w-0 text-right text-sm">
+          <b>
+            {connected ? members.length + " listening" : "Reconnecting…"}
+            {room.hostMemberId === identityRef.memberId ? " · Host" : ""}
+          </b>
+          <div className="truncate">
+            {members.map((m) => m.name || "Guest").join(", ")}
+          </div>
+        </div>
       </div>
+      {room.temporary && (
+        <span className="px-5 pt-1 text-xs">
+          Temporary room · resets when the development server restarts
+        </span>
+      )}
+      {notice && (
+        <span className="px-5 text-xs" role="status">
+          {notice}
+        </span>
+      )}
+      {error && (
+        <span className="px-5 text-sm" role="alert">
+          {error}
+        </span>
+      )}
+      <MenuList items={items} />
     </div>
   );
 }

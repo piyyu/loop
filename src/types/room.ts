@@ -16,6 +16,16 @@ export interface QueuedSong {
   addedBy?: string; // display name of the member who added it
 }
 
+export type RoomControlAction =
+  | { type: "play" }
+  | { type: "pause" }
+  | { type: "toggle" }
+  | { type: "seek"; positionMs: number }
+  | { type: "skip" }
+  | { type: "play-now"; song: QueuedSong; queueAfter?: QueuedSong[] }
+  | { type: "add-to-queue"; song: QueuedSong }
+  | { type: "remove-from-queue"; index: number };
+
 export interface SharedPlaybackState {
   current: QueuedSong | null;
   isPlaying: boolean;
@@ -28,6 +38,7 @@ export interface SharedPlaybackState {
 }
 
 export interface RoomInfo {
+  temporary?: boolean;
   code: string;
   hostMemberId: string;
 }
@@ -38,6 +49,8 @@ export interface RoomMemberInfo {
 }
 
 export interface RoomSnapshot {
+  /** Initial clock estimate while the first round-trip measurement is in flight. */
+  serverTime?: number;
   room: RoomInfo;
   members: RoomMemberInfo[];
   state: SharedPlaybackState;

@@ -10,19 +10,19 @@ import { unlockAudio } from "@/lib/audio-registry";
  * Join a listen-together room by its 4-character code.
  */
 export function PartyJoinScreen() {
-  const { push, pop } = useNavigationStore();
+  const { jump, pop } = useNavigationStore();
   const joinRoom = useRoomStore((s) => s.joinRoom);
   const joining = useRoomStore((s) => s.joining);
   const error = useRoomStore((s) => s.error);
   const [code, setCode] = useState("");
 
   const handleJoin = async () => {
-    if (code.trim().length < 4) return;
+    if (joining || code.trim().length < 4) return;
     unlockAudio();
     if (await joinRoom(code.trim())) {
-      push({
+      jump({
         id: "party-room",
-        title: code.trim().toUpperCase(),
+        title: "Listen Together",
       });
     }
   };
@@ -41,7 +41,12 @@ export function PartyJoinScreen() {
           type="text"
           value={code}
           onChange={(e) =>
-            setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4))
+            setCode(
+              e.target.value
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, "")
+                .slice(0, 4),
+            )
           }
           onKeyDown={(e) => {
             if (e.key === "Enter") void handleJoin();
@@ -56,7 +61,7 @@ export function PartyJoinScreen() {
 
       <div className="flex-1 overflow-hidden flex flex-col">
         {error && (
-          <div className="px-3 py-1.5 text-center text-[10px]" role="alert" style={{ color: "#8a2f2f" }}>
+          <div className="px-3 py-1.5 text-center text-sm" role="alert">
             {error}
           </div>
         )}

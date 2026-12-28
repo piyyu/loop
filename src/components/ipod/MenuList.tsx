@@ -1,146 +1,123 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { useNavigationStore, SCREEN_DEFINITIONS } from "@/stores/navigation-store";
-import { useSettingsStore } from "@/stores/settings-store";
-import { THEMES } from "@/types/settings";
+import { useLayoutEffect, useRef } from "react";
+import {
+  ChevronRight,
+  ListMusic,
+  Heart,
+  History,
+  Download,
+  Search,
+  Users,
+  Settings,
+  Plus,
+  LogIn,
+  LogOut,
+  SkipForward,
+  Play,
+  Pause,
+  Music2,
+} from "lucide-react";
+import { useNavigationStore } from "@/stores/navigation-store";
 import type { MenuItem } from "@/types/navigation";
 
-interface MenuListProps {
+const icons = new Map(
+  Object.entries({
+    playlists: ListMusic,
+    favorites: Heart,
+    "recently-played": History,
+    downloads: Download,
+    search: Search,
+    party: Users,
+    settings: Settings,
+    create: Plus,
+    join: LogIn,
+    leave: LogOut,
+    skip: SkipForward,
+    "▶": Play,
+    "❙❙": Pause,
+    "♬": Music2,
+  }),
+);
+
+export function MenuList({
+  items,
+  selectedIndex,
+}: {
   items: MenuItem[];
   selectedIndex?: number;
-}
-
-/**
- * Reusable iPod-style menu list component.
- * Renders items with highlight bar on selected index.
- */
-export function MenuList({ items, selectedIndex }: MenuListProps) {
+}) {
   const storeIndex = useNavigationStore((s) => s.selectedIndex);
-  const { theme, darkMode } = useSettingsStore();
   const activeIndex = selectedIndex ?? storeIndex;
+  const active = useRef<HTMLButtonElement>(null);
+  const latest = useRef(items);
+  const ids = JSON.stringify(items.map((item) => item.id));
 
-  const colors = THEMES[theme];
-  const highlightBg = colors.highlight;
-  const highlightText = colors.highlightText;
-  const normalText = darkMode ? "#C8D8B8" : colors.screenText;
-  const subtitleColor = darkMode ? "#8A9A7A" : "#5A6A4A";
-
-  // Sync items to current screen store so that the click-wheel center select button is aware of current screen options
-  const prevItemIdsRef = useRef<string>("");
-  useEffect(() => {
-    const itemIds = items.map((i) => i.id).join(",");
-    if (itemIds === prevItemIdsRef.current) return;
-    prevItemIdsRef.current = itemIds;
-
-    const { currentScreen, screenStack } = useNavigationStore.getState();
-    if (currentScreen) {
-      const updatedScreen = { ...currentScreen, items };
-      const updatedStack = screenStack.map((s) =>
-        s.id === currentScreen.id ? updatedScreen : s
-      );
-      useNavigationStore.setState({
-        currentScreen: updatedScreen,
-        screenStack: updatedStack,
-      });
-    }
-  }, [items]);
-
-  const containerRef = useRef<HTMLDivElement>(null);
-  const activeItemRef = useRef<HTMLDivElement>(null);
-
-  // Auto scroll active item into view
-  useEffect(() => {
-    if (activeItemRef.current) {
-      activeItemRef.current.scrollIntoView({
-        block: "nearest",
-        behavior: "smooth",
-      });
-    }
-  }, [activeIndex]);
+  // Wheel actions must see the latest input values, even when row IDs stay the same.
+  useLayoutEffect(() => {
+    latest.current = items;
+  });
+  useLayoutEffect(() => {
+    const { currentScreen, selectedIndex } = useNavigationStore.getState();
+    const registered = latest.current.map((item, i) => ({
+      ...item,
+      action: item.action ? () => latest.current[i]?.action?.() : undefined,
+    }));
+    useNavigationStore.setState({
+      currentScreen: { ...currentScreen, items: registered },
+      selectedIndex: Math.max(
+        0,
+        Math.min(selectedIndex, registered.length - 1),
+      ),
+    });
+    return () => {
+      const { currentScreen } = useNavigationStore.getState();
+      if (currentScreen.items === registered)
+        useNavigationStore.setState({
+          currentScreen: { ...currentScreen, items: [] },
+        });
+    };
+  }, [ids]);
+  useLayoutEffect(() => {
+    active.current?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, ids]);
 
   return (
-    <div
-      ref={containerRef}
-      className="h-full w-full overflow-y-auto scrollbar-none flex-1"
-      style={{
-        fontFamily: "'Chicago', 'SF Pro Text', system-ui, sans-serif",
-        fontSize: "13.5px",
-      }}
-      role="listbox"
-      aria-label="Menu items"
-    >
-      {items.map((item, idx) => {
-        const isSelected = idx === activeIndex;
-
+    <div className="menu-list" aria-label="Menu items">
+      {items.map((item, i) => {
+        const Icon = icons.get(item.id) ?? icons.get(item.icon ?? "");
         return (
-          <div
+          <button
             key={item.id}
-            ref={isSelected ? activeItemRef : null}
-            className="flex items-center justify-between px-4 transition-colors cursor-pointer border-b border-black/[0.04] dark:border-white/[0.04] active:bg-black/5 dark:active:bg-white/5"
-            style={{
-              height: "46px",
-              background: isSelected ? highlightBg : "transparent",
-              color: isSelected ? highlightText : normalText,
-            }}
+            ref={i === activeIndex ? active : null}
+            className="menu-row"
+            data-active={i === activeIndex}
             onClick={() => {
-              useNavigationStore.getState().setSelectedIndex(idx);
-              // Directly invoke action or navigation for immediate response
-              if (item.action) {
-                item.action();
-              } else if (item.screen) {
-                const screenDef = SCREEN_DEFINITIONS[item.screen];
-                if (screenDef) {
-                  useNavigationStore.getState().push(screenDef);
-                } else {
-                  useNavigationStore.getState().push({
-                    id: item.screen,
-                    title: item.label,
-                    data: item.data,
-                  });
-                }
-              }
+              const nav = useNavigationStore.getState();
+              nav.setSelectedIndex(i);
+              nav.select();
             }}
-            role="option"
-            aria-selected={isSelected}
           >
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              {item.icon && (
-                <span
-                  className="text-sm flex-shrink-0"
-                  style={{
-                    opacity: isSelected ? 1 : 0.7,
-                    width: "18px",
-                    textAlign: "center",
-                  }}
-                >
-                  {item.icon}
-                </span>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-semibold">{item.label}</div>
-                {item.subtitle && (
-                  <div
-                    className="truncate text-[10px]"
-                    style={{
-                      color: isSelected ? "rgba(255,255,255,0.7)" : subtitleColor,
-                    }}
-                  >
-                    {item.subtitle}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {item.hasArrow && (
+            {item.albumArt ? (
               <span
-                className="text-sm flex-shrink-0 ml-1"
-                style={{ opacity: isSelected ? 1 : 0.4 }}
-              >
-                ›
-              </span>
+                className="size-10 rounded-sm bg-cover bg-center"
+                style={{
+                  backgroundImage: `url(${JSON.stringify(item.albumArt)})`,
+                }}
+              />
+            ) : Icon ? (
+              <Icon size={20} />
+            ) : (
+              item.icon && <span>{item.icon}</span>
             )}
-          </div>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{item.label}</span>
+              {item.subtitle && (
+                <small className="block truncate">{item.subtitle}</small>
+              )}
+            </span>
+            {item.hasArrow && <ChevronRight size={18} />}
+          </button>
         );
       })}
     </div>

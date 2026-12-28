@@ -13,7 +13,7 @@ import { usePlayerStore } from "@/stores/player-store";
  * and the listen-together sync engine.
  */
 export function AudioEngine() {
-  useAudioPlayer();
+  const { blocked, resume, failed, retry } = useAudioPlayer();
   useKeyboard();
   useRoomSync();
 
@@ -24,22 +24,33 @@ export function AudioEngine() {
   useEffect(() => {
     if (!sleepTimer || !isPlaying) return;
 
-    const timeout = setTimeout(() => {
-      pause();
-      useSettingsStore.getState().setSleepTimer(null);
-    }, sleepTimer * 60 * 1000);
+    const timeout = setTimeout(
+      () => {
+        pause();
+        useSettingsStore.getState().setSleepTimer(null);
+      },
+      sleepTimer * 60 * 1000,
+    );
 
     return () => clearTimeout(timeout);
   }, [sleepTimer, isPlaying, pause]);
 
   // Register service worker
   useEffect(() => {
-    if ("serviceWorker" in navigator) {
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {
         // Service worker registration failed — non-critical
       });
     }
   }, []);
 
-  return null;
+  return blocked || failed ? (
+    <button
+      type="button"
+      onClick={failed ? retry : resume}
+      className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-zinc-900 px-5 py-3 text-sm font-semibold text-white shadow-lg"
+    >
+      {failed ? "Retry audio on this device" : "Enable audio on this device"}
+    </button>
+  ) : null;
 }

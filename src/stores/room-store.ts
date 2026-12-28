@@ -10,20 +10,12 @@ import {
 } from "@/lib/room-client";
 import {
   positionAt,
-  type QueuedSong,
+  type RoomControlAction,
   type RoomSnapshot,
   type SharedPlaybackState,
 } from "@/types/room";
 
-export type RoomControlAction =
-  | { type: "play" }
-  | { type: "pause" }
-  | { type: "toggle" }
-  | { type: "seek"; positionMs: number }
-  | { type: "skip" }
-  | { type: "play-now"; song: QueuedSong; queueAfter?: QueuedSong[] }
-  | { type: "add-to-queue"; song: QueuedSong }
-  | { type: "remove-from-queue"; index: number };
+export type { RoomControlAction } from "@/types/room";
 
 interface RoomMemberInfo {
   memberId: string;
@@ -31,7 +23,7 @@ interface RoomMemberInfo {
 }
 
 interface RoomStore {
-  room: { code: string; hostMemberId: string } | null;
+  room: RoomSnapshot["room"] | null;
   members: RoomMemberInfo[];
   state: SharedPlaybackState | null;
   clockOffsetMs: number;
@@ -55,7 +47,8 @@ interface RoomStore {
 }
 
 const clockSync = new ClockSync();
-let eventSource: EventSource | null = null;
+let cleanup: (() => void) | undefined;
+let session = 0;
 
 export const useRoomStore = create<RoomStore>((set, get) => ({
   room: null,
@@ -79,10 +72,9 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
   },
 
   createRoom: async () => {
-    const identity = get().identityRef.memberId
-      ? get().identityRef
-      : getMemberIdentity();
-    set({ identityRef: identity, joining: true, error: null });
+    if (get().joining) return false;
+    const identity = getMemberIdentity();
+    set({ joining: true, error: null });
 
     try {
       const res = await fetch("/api/rooms", {
@@ -96,6 +88,9 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
       if (!res.ok) throw new Error("create failed");
 
       const snapshot = (await res.json()) as RoomSnapshot;
+      if (get().room && get().room?.code !== snapshot.room.code)
+        void get().leaveRoom();
+      set({ identityRef: identity });
       rememberRoom(snapshot.room.code);
       get().applySnapshot(snapshot);
       get().connect(snapshot.room.code);
@@ -108,20 +103,22 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
   },
 
   joinRoom: async (code) => {
-    const identity = get().identityRef.memberId
-      ? get().identityRef
-      : getMemberIdentity();
-    set({ identityRef: identity, joining: true, error: null });
+    if (get().joining) return false;
+    const identity = getMemberIdentity();
+    set({ joining: true, error: null });
 
     try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(code.toUpperCase())}/join`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          memberId: identity.memberId,
-          name: identity.name,
-        }),
-      });
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(code.toUpperCase())}/join`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            memberId: identity.memberId,
+            name: identity.name,
+          }),
+        },
+      );
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -138,6 +135,9 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
       }
 
       const snapshot = (await res.json()) as RoomSnapshot;
+      if (get().room && get().room?.code !== snapshot.room.code)
+        void get().leaveRoom();
+      set({ identityRef: identity });
       rememberRoom(snapshot.room.code);
       get().applySnapshot(snapshot);
       get().connect(snapshot.room.code);
@@ -170,79 +170,147 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
     const { room, state } = get();
     if (!room || !state) return;
 
+    const active = session;
+    set({ error: null });
     try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}/state`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          memberId: get().identityRef.memberId,
-          expectedRev: state.rev,
-          action,
-        }),
-      });
-
-      if (res.ok) {
-        const { state: newState } = (await res.json()) as {
-          state: SharedPlaybackState;
-        };
-        get().applySnapshot({
-          room,
-          members: get().members,
-          state: newState,
-        });
-      } else if (res.status === 409) {
-        // Someone wrote first — adopt their state; user can tap again
-        const data = (await res.json()) as { state: SharedPlaybackState | null };
-        if (data.state) {
-          get().applySnapshot({ room, members: get().members, state: data.state });
-        }
-      } else if (res.status === 410 || res.status === 404) {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(room.code)}/state`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            memberId: get().identityRef.memberId,
+            expectedRev: state.rev,
+            action,
+          }),
+        },
+      );
+      if (session !== active) return;
+      if (res.status === 410 || res.status === 404) {
         get().disconnect();
-        set({ room: null, members: [], state: null, error: "Room no longer exists" });
+        forgetRoom();
+        set({
+          room: null,
+          members: [],
+          state: null,
+          error: "Room no longer exists",
+        });
+        return;
+      }
+      if (!res.ok && res.status !== 409) throw new Error("Room update failed");
+      const data: { state: SharedPlaybackState | null } = await res.json();
+      if (session !== active || !data.state) return;
+      get().applySnapshot({ room, members: get().members, state: data.state });
+      if (res.status === 409 && action.type !== "skip") {
+        set({ error: "Another listener updated playback. Try again." });
       }
     } catch {
-      // transient network issue — SSE snapshot will reconcile
+      if (session === active)
+        set({ error: "Could not update playback. Try again." });
     }
   },
 
   applySnapshot: (snapshot) => {
-    const currentRev = get().state?.rev ?? -1;
-    if (snapshot.state.rev < currentRev) return; // stale message
-
+    const previous = get();
+    if (
+      previous.room?.code === snapshot.room.code &&
+      snapshot.state.rev < (previous.state?.rev ?? -1)
+    )
+      return;
+    const { room, state, members, serverTime } = snapshot;
     set({
-      room: snapshot.room,
-      members: snapshot.members,
-      state: snapshot.state,
+      room,
+      state,
+      members,
       connected: true,
+      ...(serverTime !== undefined && {
+        clockOffsetMs: serverTime - Date.now(),
+      }),
     });
   },
 
   connect: (code) => {
     get().disconnect();
+    const active = session;
+    const url = `/api/rooms/${encodeURIComponent(code)}`;
+    const gone = () => {
+      if (session !== active) return;
+      get().disconnect();
+      forgetRoom();
+      set({ room: null, members: [], state: null, error: "Room closed" });
+    };
 
-    eventSource = new EventSource(`/api/rooms/${encodeURIComponent(code)}/events`);
-    eventSource.addEventListener("snapshot", (event) => {
+    // Event streams can be buffered or dropped by a host or mobile browser.
+    // Poll only while missing a healthy stream or when returning to the app.
+    let healthyUntil = 0;
+    let pending = false;
+    const poll = async () => {
+      if (pending || Date.now() < healthyUntil || session !== active) return;
+      pending = true;
       try {
-        const snapshot = JSON.parse((event as MessageEvent).data) as RoomSnapshot;
-        get().applySnapshot(snapshot);
+        const res = await fetch(url, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(7000),
+        });
+        if (res.status === 404 || res.status === 410) return gone();
+        if (!res.ok) throw new Error("Room unavailable");
+        const snapshot: RoomSnapshot = await res.json();
+        if (session === active && Date.now() >= healthyUntil)
+          get().applySnapshot(snapshot);
       } catch {
-        // malformed event — ignore
+        if (session === active && Date.now() >= healthyUntil)
+          set({ connected: false });
+      } finally {
+        pending = false;
+      }
+    };
+    const refresh = () => {
+      if (!document.hidden) {
+        healthyUntil = 0;
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    const timer = setInterval(poll, 1500);
+    const events =
+      typeof EventSource !== "undefined"
+        ? new EventSource(url + "/events")
+        : null;
+    const heartbeat = () => {
+      healthyUntil = Date.now() + 15000;
+      if (session === active && !get().connected) set({ connected: true });
+    };
+    events?.addEventListener("snapshot", (event) => {
+      if (session !== active) return;
+      try {
+        const snapshot = JSON.parse(event.data) as RoomSnapshot;
+        get().applySnapshot(snapshot);
+        heartbeat();
+      } catch {
+        healthyUntil = 0;
       }
     });
-    eventSource.addEventListener("gone", () => {
-      get().disconnect();
-      set({ room: null, members: [], state: null, error: "Room closed" });
+    events?.addEventListener("heartbeat", heartbeat);
+    events?.addEventListener("gone", gone);
+    events?.addEventListener("error", () => {
+      healthyUntil = 0;
+      void poll();
     });
-    eventSource.onopen = () => set({ connected: true });
-    eventSource.onerror = () => set({ connected: false });
-
-    clockSync.start((offsetMs) => set({ clockOffsetMs: offsetMs }));
+    clockSync.start((clockOffsetMs) => {
+      if (session === active) set({ clockOffsetMs });
+    });
+    cleanup = () => {
+      events?.close();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      clockSync.stop();
+    };
   },
 
   disconnect: () => {
-    eventSource?.close();
-    eventSource = null;
-    clockSync.stop();
+    session++;
+    cleanup?.();
+    cleanup = undefined;
     set({ connected: false });
   },
 }));

@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { useRoomStore } from "@/stores/room-store";
+import { songToQueued } from "@/types/room";
 import type { Song } from "@/types/music";
 import type { RepeatMode } from "@/types/player";
 import { shuffleArray } from "@/utils/format";
@@ -9,6 +10,7 @@ import { shuffleArray } from "@/utils/format";
 interface PlayerStore {
   // State
   currentSong: Song | null;
+  recent: Song[];
   queue: Song[];
   originalQueue: Song[]; // unshuffled queue for toggle
   queueIndex: number;
@@ -48,6 +50,7 @@ interface PlayerStore {
 }
 
 export const usePlayerStore = create<PlayerStore>((set, get) => ({
+  recent: [],
   // Initial state
   currentSong: null,
   queue: [],
@@ -93,6 +96,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     } else {
       if (useRoomStore.getState().isInRoom()) {
         void useRoomStore.getState().sendAction({ type: "play" });
+        return;
       }
       set({ isPlaying: true });
     }
@@ -101,6 +105,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   pause: () => {
     if (useRoomStore.getState().isInRoom()) {
       void useRoomStore.getState().sendAction({ type: "pause" });
+      return;
     }
     set({ isPlaying: false });
   },
@@ -109,7 +114,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     const { isPlaying, currentSong } = get();
     if (currentSong) {
       if (useRoomStore.getState().isInRoom()) {
-        void useRoomStore.getState().sendAction({ type: isPlaying ? "pause" : "play" });
+        void useRoomStore
+          .getState()
+          .sendAction({ type: isPlaying ? "pause" : "play" });
+        return;
       }
       set({ isPlaying: !isPlaying });
     }
@@ -142,7 +150,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     set({
       queueIndex: nextIndex,
-      currentSong: queue[nextIndex],
+      currentSong:
+        nextIndex === queueIndex ? { ...queue[nextIndex] } : queue[nextIndex],
       isPlaying: true,
       progress: 0,
     });
@@ -153,7 +162,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     if (queue.length === 0) return;
 
     // If more than 3 seconds in, restart current song
-    if (progress > 3) {
+    if (progress > 3 || useRoomStore.getState().isInRoom()) {
       get().requestSeek(0);
       return;
     }
@@ -175,6 +184,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         type: "seek",
         positionMs: Math.round(position * 1000),
       });
+      return;
     }
     set({ seekTo: position });
   },
@@ -187,14 +197,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   toggleMute: () => set((state) => ({ isMuted: !state.isMuted })),
 
   toggleShuffle: () => {
-    const { shuffle, queue, originalQueue, queueIndex, currentSong } =
-      get();
+    if (useRoomStore.getState().room) return;
+    const { shuffle, queue, originalQueue, queueIndex, currentSong } = get();
 
     if (!shuffle) {
       // Enable shuffle — shuffle the queue but keep current song
       const otherSongs = queue.filter((_, i) => i !== queueIndex);
       const shuffled = [currentSong!, ...shuffleArray(otherSongs)].filter(
-        Boolean
+        Boolean,
       );
       set({
         shuffle: true,
@@ -217,6 +227,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   cycleRepeat: () => {
+    if (useRoomStore.getState().room) return;
     const { repeat } = get();
     const modes: RepeatMode[] = ["off", "all", "one"];
     const currentIndex = modes.indexOf(repeat);
@@ -224,7 +235,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set({ repeat: nextMode });
   },
 
-  setPlaybackSpeed: (speed) => set({ playbackSpeed: speed }),
+  setPlaybackSpeed: (speed) =>
+    set({ playbackSpeed: useRoomStore.getState().room ? 1 : speed }),
 
   setQueue: (songs, startIndex = 0) => {
     set({
@@ -239,6 +251,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   addToQueue: (song) => {
+    const room = useRoomStore.getState();
+    if (room.room) {
+      void room.sendAction({
+        type: "add-to-queue",
+        song: songToQueued(song, room.identityRef.name),
+      });
+      return;
+    }
     set((state) => ({
       queue: [...state.queue, song],
       originalQueue: [...state.originalQueue, song],
@@ -246,12 +266,16 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   removeFromQueue: (index) => {
+    const room = useRoomStore.getState();
+    if (room.room) {
+      if (index > 0)
+        void room.sendAction({ type: "remove-from-queue", index: index - 1 });
+      return;
+    }
     set((state) => {
       const newQueue = state.queue.filter((_, i) => i !== index);
       const newIndex =
-        index < state.queueIndex
-          ? state.queueIndex - 1
-          : state.queueIndex;
+        index < state.queueIndex ? state.queueIndex - 1 : state.queueIndex;
       return {
         queue: newQueue,
         queueIndex: Math.min(newIndex, newQueue.length - 1),
@@ -264,6 +288,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       queue: [],
       originalQueue: [],
       queueIndex: -1,
+      duration: 0,
+      seekTo: null,
+      error: null,
+      isLoading: false,
       currentSong: null,
       isPlaying: false,
       progress: 0,
