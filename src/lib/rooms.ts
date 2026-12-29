@@ -11,7 +11,7 @@ export const ROOM_TTL_MS = 72 * 60 * 60 * 1000;
 export function generateRoomCode(): string {
   let code = "";
   for (let i = 0; i < CODE_LENGTH; i++) {
-    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    code += CODE_ALPHABET[crypto.getRandomValues(new Uint32Array(1))[0] % CODE_ALPHABET.length];
   }
   return code;
 }
@@ -65,16 +65,12 @@ async function chooseDevelopmentBackend(): Promise<TemporaryRooms | null> {
       await prisma.room.findFirst({ select: { id: true } });
       return null;
     } catch (error) {
-      const code = (error as { code?: string }).code ?? "";
-      if (
-        !/^(P100[0-3]|P101[017]|P202[14]|P6008|28P01|3D000|ECONNREFUSED|ENOTFOUND|ETIMEDOUT)$/.test(
-          code,
-        ) &&
-        !/ENOTFOUND|tenant(?: or |\/)user .*not found|tenant or user not found|connection (?:refused|terminated|timed out)|failed to connect|password authentication failed|getaddrinfo/i.test(
-          String(error),
-        )
-      )
-        throw error;
+      // Development can still exercise rooms when credentials, connectivity,
+      // permissions, or the Room migration are missing.
+      console.warn(
+        "[Loop] Room database probe failed. Using temporary development rooms.",
+        (error as { code?: string }).code ?? "unknown",
+      );
     }
   }
   console.warn(

@@ -12,7 +12,7 @@ export async function POST(
   try {
     const { code } = await ctx.params;
     const { memberId, name } = await request.json();
-    if (!memberId) {
+    if (typeof memberId !== "string" || !memberId.trim()) {
       return NextResponse.json({ error: "memberId required" }, { status: 400 });
     }
 

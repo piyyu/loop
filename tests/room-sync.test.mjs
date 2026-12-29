@@ -229,7 +229,9 @@ test("development rooms support two listeners when database credentials fail", a
   globalThis.prisma = {
     room: {
       findFirst: async () => {
-        throw new Error("(ENOTFOUND) tenant/user postgres.test not found");
+        throw Object.assign(new Error("Database endpoint unavailable"), {
+          code: "XX000",
+        });
       },
     },
   };
@@ -307,4 +309,117 @@ test("development rooms support two listeners when database credentials fail", a
   const { readRoom } = await import("../src/lib/rooms.ts");
   globalThis.prisma.room.findUnique = async () => null;
   assert.equal(await readRoom(created.room.code), null);
+});
+
+test("production reports a database outage when creating a room", async (t) => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  globalThis.prisma = {
+    room: {
+      create: async () => {
+        throw Object.assign(new Error("Database endpoint unavailable"), {
+          code: "XX000",
+        });
+      },
+    },
+  };
+  t.after(() => {
+    delete globalThis.prisma;
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+  const { POST } = await import("../src/app/api/rooms/route.ts");
+  const response = await POST(
+    new Request(endpoint, {
+      method: "POST",
+      body: JSON.stringify({ hostMemberId: "listener" }),
+    }),
+  );
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /database connection/i);
+});
+
+test("production creates and joins a persistent room", async (t) => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  let row;
+  globalThis.prisma = {
+    room: {
+      create: async ({ data }) => {
+        row = {
+          id: "persistent",
+          code: data.code,
+          hostMemberId: data.hostMemberId,
+          lastActiveAt: new Date(),
+          rev: 0,
+          state: data.state,
+          members: [data.members.create],
+        };
+        return row;
+      },
+      findUnique: async ({ where }) =>
+        where.code === row?.code ? row : null,
+      update: async ({ data }) => {
+        row = {
+          ...row,
+          members: [...row.members, data.members.upsert.create],
+          lastActiveAt: data.lastActiveAt,
+        };
+        return row;
+      },
+    },
+  };
+  t.after(() => {
+    delete globalThis.prisma;
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+  const { POST: create } = await import("../src/app/api/rooms/route.ts");
+  const { POST: join } =
+    await import("../src/app/api/rooms/[code]/join/route.ts");
+  const request = (body) =>
+    new Request(endpoint, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  const created = await create(request({ hostMemberId: "host" }));
+  assert.equal(created.status, 200);
+  const first = await created.json();
+  assert.equal(first.room.temporary, undefined);
+  const joined = await join(request({ memberId: "guest" }), {
+    params: Promise.resolve({ code: first.room.code }),
+  });
+  assert.equal(joined.status, 200);
+  assert.equal((await joined.json()).members.length, 2);
+});
+
+test("a queue update retries a revision conflict without repeating a skip", async (t) => {
+  const { useRoomStore } = await import("../src/stores/room-store.ts?retry");
+  const snap = (rev) => ({
+    room: { code: "TEST", hostMemberId: "A" },
+    members: [{ memberId: "A", name: "A" }],
+    state: { ...emptyRoomState(), rev },
+  });
+  useRoomStore.setState({ identityRef: { memberId: "A", name: "A" } });
+  useRoomStore.getState().applySnapshot(snap(0));
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    calls++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.expectedRev, calls - 1);
+    return calls === 1
+      ? Response.json({ state: snap(1).state }, { status: 409 })
+      : Response.json({ state: snap(2).state });
+  });
+  await useRoomStore.getState().sendAction({
+    type: "add-to-queue",
+    song: song("queued"),
+  });
+  assert.equal(calls, 2);
+  assert.equal(useRoomStore.getState().state.rev, 2);
+  calls = 0;
+  useRoomStore.setState({ room: null, state: null });
+  useRoomStore.getState().applySnapshot(snap(0));
+  await useRoomStore.getState().sendAction({ type: "skip" });
+  assert.equal(calls, 1);
 });

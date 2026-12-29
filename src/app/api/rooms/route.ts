@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 export async function POST(request: NextRequest) {
   try {
     const { hostMemberId, hostName } = await request.json();
-    if (!hostMemberId) {
+    if (typeof hostMemberId !== "string" || !hostMemberId.trim()) {
       return NextResponse.json(
         { error: "hostMemberId required" },
         { status: 400 },
@@ -43,8 +43,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Create room error:", error);
     return NextResponse.json(
-      { error: "Failed to create room" },
-      { status: 500 },
+      {
+        error: "Room service is unavailable. Check the database connection and Room tables, then try again.",
+      },
+      { status: 503 },
     );
   }
 }
