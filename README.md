@@ -88,4 +88,6 @@ npm run build
 
 Contributions are welcome. See the [contributor guide](CONTRIBUTING.md) for setup, checks, and pull request guidance.
 
+---
+
 <p align="center">Made with love ❤️</p>
